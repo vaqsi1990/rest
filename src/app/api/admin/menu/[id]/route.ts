@@ -4,9 +4,14 @@ import { MENU_CATEGORIES, type MenuCategory } from "@/db/schema";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
   getMinVariantPrice,
+  MENU_STATIONS,
+  normalizeModifiersInput,
   normalizeQuickCountsInput,
+  normalizeTimeHHMM,
   normalizeVariantsInput,
   PRICING_UNITS,
+  sanitizeDietaryTags,
+  type MenuStation,
   type PricingUnit,
 } from "@/lib/menu-helpers";
 import {
@@ -29,6 +34,16 @@ function toSlug(raw: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 120);
+}
+
+function sanitizeImageUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://")) {
+    return v.slice(0, 500);
+  }
+  return null;
 }
 
 export async function PATCH(
@@ -82,12 +97,43 @@ export async function PATCH(
     patch.pricingUnit = body.pricingUnit as PricingUnit;
   }
 
+  if (body.station !== undefined) {
+    if (
+      typeof body.station !== "string" ||
+      !(MENU_STATIONS as readonly string[]).includes(body.station)
+    ) {
+      return NextResponse.json({ error: "invalid_station" }, { status: 400 });
+    }
+    patch.station = body.station as MenuStation;
+  }
+
+  if (body.imageUrl !== undefined) {
+    patch.imageUrl = sanitizeImageUrl(body.imageUrl);
+  }
+  if (body.dietaryTags !== undefined) {
+    patch.dietaryTags = sanitizeDietaryTags(body.dietaryTags);
+  }
+  if (body.availableFrom !== undefined) {
+    patch.availableFrom = normalizeTimeHHMM(body.availableFrom);
+  }
+  if (body.availableUntil !== undefined) {
+    patch.availableUntil = normalizeTimeHHMM(body.availableUntil);
+  }
+
   if (body.variants !== undefined) {
     const variants = normalizeVariantsInput(body.variants);
     if (variants === null) {
       return NextResponse.json({ error: "invalid_variants" }, { status: 400 });
     }
     patch.variants = variants;
+  }
+
+  if (body.modifiers !== undefined) {
+    const modifiers = normalizeModifiersInput(body.modifiers);
+    if (modifiers === null) {
+      return NextResponse.json({ error: "invalid_modifiers" }, { status: 400 });
+    }
+    patch.modifiers = modifiers;
   }
 
   const needsBoundsCheck =

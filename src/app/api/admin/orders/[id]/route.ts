@@ -6,6 +6,7 @@ import {
   deleteTableOrder,
   ForbiddenRoleError,
   InvalidTransitionError,
+  markOrderPaid,
   OrderConflictError,
   transitionTableOrderStatus,
 } from "@/lib/store";
@@ -32,6 +33,8 @@ export async function PATCH(
 
   let body: {
     status?: unknown;
+    paymentStatus?: unknown;
+    paymentMethod?: unknown;
     expectedStatus?: unknown;
     expectedVersion?: unknown;
     note?: unknown;
@@ -40,6 +43,15 @@ export async function PATCH(
     body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  if (body.paymentStatus === "PAID") {
+    const method = body.paymentMethod === "card" ? "card" : "cash";
+    const paid = await markOrderPaid(id, method);
+    if (!paid) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    return NextResponse.json({ order: paid });
   }
 
   if (

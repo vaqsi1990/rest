@@ -9,9 +9,11 @@ import {
   formatQuantityLabel,
   pickLocalizedText,
   pickVariantLabel,
+  type MenuItemModifier,
   type MenuItemVariant,
   type PricingUnit,
 } from "@/lib/menu-helpers";
+import type { ReservationPublicConfig } from "./ReservationModalProvider";
 
 type StatusState =
   | { type: "idle" }
@@ -28,6 +30,7 @@ type PreorderMenuItem = {
   maxQuantity: number;
   quickCounts: number[];
   variants: MenuItemVariant[];
+  modifiers: MenuItemModifier[];
   nameKa: string;
   nameRu: string;
   nameEn: string;
@@ -39,6 +42,7 @@ type PreorderMenuItem = {
 type SelectedEntry = {
   menuItemId: number;
   variantKey: string | null;
+  modifierKeys: string[];
   quantity: number;
 };
 
@@ -46,7 +50,13 @@ const QUICK_PARTY_SIZES = ["2", "4", "6", "8"] as const;
 const MENU_FILTERS = ["all", "starters", "mains", "desserts", "drinks"] as const;
 type MenuFilter = (typeof MENU_FILTERS)[number];
 
-export function ReservationModal({ onClose }: { onClose: () => void }) {
+export function ReservationModal({
+  onClose,
+  settings,
+}: {
+  onClose: () => void;
+  settings: ReservationPublicConfig;
+}) {
   const locale = useLocale() as AppLocale;
   const t = useTranslations("Reservation");
   const tCat = useTranslations("Categories");
@@ -67,6 +77,9 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
   const [menuFilter, setMenuFilter] = useState<MenuFilter>("all");
   const [selectedVariantByItem, setSelectedVariantByItem] = useState<
     Record<number, string>
+  >({});
+  const [selectedModsByItem, setSelectedModsByItem] = useState<
+    Record<number, string[]>
   >({});
   const [selectedLines, setSelectedLines] = useState<
     Record<string, SelectedEntry>
@@ -125,9 +138,12 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
       const variant = entry.variantKey
         ? item.variants.find((v) => v.key === entry.variantKey)
         : null;
-      const unitPrice = variant
-        ? Number(variant.priceGel)
-        : Number(item.priceGel);
+      const modsDelta = entry.modifierKeys.reduce((acc, k) => {
+        const m = item.modifiers?.find((x) => x.key === k);
+        return acc + (m ? Number(m.priceDeltaGel) : 0);
+      }, 0);
+      const unitPrice =
+        (variant ? Number(variant.priceGel) : Number(item.priceGel)) + modsDelta;
       count += 1;
       total += unitPrice * entry.quantity;
     }
@@ -140,12 +156,27 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
     return item.variants.find((v) => v.key === chosenKey) ?? item.variants[0];
   }
 
+  function getActiveModKeys(item: PreorderMenuItem): string[] {
+    return selectedModsByItem[item.id] ?? [];
+  }
+
+  function toggleMod(itemId: number, modKey: string) {
+    setSelectedModsByItem((prev) => {
+      const cur = prev[itemId] ?? [];
+      const next = cur.includes(modKey)
+        ? cur.filter((k) => k !== modKey)
+        : [...cur, modKey];
+      return { ...prev, [itemId]: next };
+    });
+  }
+
   function setLineQty(
     item: PreorderMenuItem,
     variantKey: string | null,
+    modifierKeys: string[],
     targetQty: number
   ) {
-    const key = cartLineKey(item.id, variantKey);
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
     const minQ = item.minQuantity || 1;
     const maxQ = item.maxQuantity || 50;
     setSelectedLines((prev) => {
@@ -160,6 +191,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
         [key]: {
           menuItemId: item.id,
           variantKey,
+          modifierKeys: [...modifierKeys].sort(),
           quantity: Math.max(minQ, Math.min(maxQ, Math.floor(targetQty))),
         },
       };
@@ -169,15 +201,26 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
   function adjustQty(
     item: PreorderMenuItem,
     variantKey: string | null,
+    modifierKeys: string[],
     delta: number
   ) {
-    const key = cartLineKey(item.id, variantKey);
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
     const current = selectedLines[key]?.quantity ?? 0;
     const minQ = item.minQuantity || 1;
     if (delta > 0) {
-      setLineQty(item, variantKey, current === 0 ? minQ : current + delta);
+      setLineQty(
+        item,
+        variantKey,
+        modifierKeys,
+        current === 0 ? minQ : current + delta
+      );
     } else {
-      setLineQty(item, variantKey, current <= minQ ? 0 : current + delta);
+      setLineQty(
+        item,
+        variantKey,
+        modifierKeys,
+        current <= minQ ? 0 : current + delta
+      );
     }
   }
 
@@ -191,6 +234,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
       .map((entry) => ({
         menuItemId: entry.menuItemId,
         variantKey: entry.variantKey,
+        modifierKeys: entry.modifierKeys,
         quantity: entry.quantity,
       }));
 
@@ -212,31 +256,40 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
 
       const data = (await response.json().catch(() => null)) as {
         error?: string;
+        openingHour?: number;
+        closingHour?: number;
       } | null;
 
-      if (response.status === 503 && data?.error === "database_not_configured") {
-        setStatus({ type: "error", message: t("errorDbNotConfigured") });
+      if (response.status === 429) {
+        setStatus({ type: "error", message: t("errorRateLimited") });
         return;
       }
-
       if (response.status === 403 && data?.error === "reservations_closed") {
+        setStatus({ type: "error", message: t("errorClosed") });
+        return;
+      }
+      if (data?.error === "past_date") {
+        setStatus({ type: "error", message: t("errorPastDate") });
+        return;
+      }
+      if (data?.error === "outside_hours") {
         setStatus({
           type: "error",
-          message:
-            locale === "ka"
-              ? "ონლაინ ჯავშნები დროებით შეჩერებულია. გთხოვთ დაგვიკავშირდეთ ტელეფონით."
-              : locale === "ru"
-                ? "Онлайн-бронирование временно приостановлено. Пожалуйста, позвоните нам."
-                : "Online reservations are temporarily paused. Please call us directly.",
+          message: t("errorOutsideHours", {
+            open: String(data.openingHour ?? settings.openingHour).padStart(2, "0"),
+            close: String(data.closingHour ?? settings.closingHour).padStart(2, "0"),
+          }),
         });
         return;
       }
-
+      if (response.status === 409 && data?.error === "slot_full") {
+        setStatus({ type: "error", message: t("errorSlotFull") });
+        return;
+      }
       if (response.status === 400) {
         setStatus({ type: "error", message: t("errorValidation") });
         return;
       }
-
       if (!response.ok) {
         setStatus({ type: "error", message: t("errorGeneric") });
         return;
@@ -250,12 +303,20 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
       setReservationDate("");
       setNotes("");
       setSelectedLines({});
+      setSelectedModsByItem({});
     } catch {
       setStatus({ type: "error", message: t("errorGeneric") });
     } finally {
       setIsSubmitting(false);
     }
   }
+
+  const localizedHours =
+    locale === "ru"
+      ? settings.hoursRu
+      : locale === "en"
+        ? settings.hoursEn
+        : settings.hoursKa;
 
   return (
     <div
@@ -396,7 +457,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                 id="guests"
                 type="number"
                 min={1}
-                max={50}
+                max={Math.max(1, settings.maxPartySize)}
                 required
                 value={guests}
                 onChange={(e) => setGuests(e.target.value)}
@@ -470,14 +531,21 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                 ) : (
                   filteredMenuItems.map((item) => {
                     const activeVariant = getActiveVariant(item);
+                    const activeMods = getActiveModKeys(item);
                     const lineKey = cartLineKey(
                       item.id,
-                      activeVariant?.key ?? null
+                      activeVariant?.key ?? null,
+                      activeMods
                     );
                     const qty = selectedLines[lineKey]?.quantity ?? 0;
-                    const unitPriceGel = activeVariant
-                      ? activeVariant.priceGel
-                      : item.priceGel;
+                    const modsDelta = activeMods.reduce((acc, k) => {
+                      const m = item.modifiers?.find((x) => x.key === k);
+                      return acc + (m ? Number(m.priceDeltaGel) : 0);
+                    }, 0);
+                    const unitPriceNum =
+                      (activeVariant
+                        ? Number(activeVariant.priceGel)
+                        : Number(item.priceGel)) + modsDelta;
                     const name = pickLocalizedText(
                       locale,
                       item.nameKa,
@@ -493,7 +561,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                               {name}
                             </p>
                             <p className="text-xs tracking-wider text-champagne-light">
-                              {formatPrice(unitPriceGel)} {tMenu("currency")}
+                              {formatPrice(unitPriceNum)} {tMenu("currency")}
                               {item.pricingUnit === "piece"
                                 ? ` / ${t("pieceShort")} · ${t("minPieces", { count: item.minQuantity })}`
                                 : ""}
@@ -508,6 +576,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                   adjustQty(
                                     item,
                                     activeVariant?.key ?? null,
+                                    activeMods,
                                     1
                                   )
                                 }
@@ -526,11 +595,11 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                     adjustQty(
                                       item,
                                       activeVariant?.key ?? null,
+                                      activeMods,
                                       -1
                                     )
                                   }
-                                  aria-label={`Remove ${name}`}
-                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne"
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory hover:border-champagne"
                                 >
                                   −
                                 </button>
@@ -538,13 +607,13 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                   type="number"
                                   min={0}
                                   max={item.maxQuantity}
-                                  aria-label={`Quantity for ${name}`}
                                   value={qty}
                                   onChange={(e) => {
                                     const v = Number(e.target.value);
                                     setLineQty(
                                       item,
                                       activeVariant?.key ?? null,
+                                      activeMods,
                                       Number.isFinite(v) ? v : 0
                                     );
                                   }}
@@ -556,11 +625,11 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                     adjustQty(
                                       item,
                                       activeVariant?.key ?? null,
+                                      activeMods,
                                       1
                                     )
                                   }
-                                  aria-label={`Add ${name}`}
-                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne hover:bg-champagne hover:text-noir"
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory hover:border-champagne hover:bg-champagne hover:text-noir"
                                 >
                                   +
                                 </button>
@@ -574,9 +643,6 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                           <div className="flex flex-wrap gap-1.5">
                             {item.variants?.map((v) => {
                               const isSelected = activeVariant?.key === v.key;
-                              const vQty =
-                                selectedLines[cartLineKey(item.id, v.key)]
-                                  ?.quantity ?? 0;
                               return (
                                 <button
                                   key={v.key}
@@ -597,11 +663,6 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                   <span className="text-ivory/55">
                                     {formatPrice(v.priceGel)}
                                   </span>
-                                  {vQty > 0 && (
-                                    <span className="ml-1 rounded-[3px] bg-champagne px-1 text-[10px] font-medium text-noir">
-                                      {vQty}
-                                    </span>
-                                  )}
                                 </button>
                               );
                             })}
@@ -613,6 +674,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                   setLineQty(
                                     item,
                                     activeVariant?.key ?? null,
+                                    activeMods,
                                     c
                                   )
                                 }
@@ -629,6 +691,32 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                                 )}
                               </button>
                             ))}
+                          </div>
+                        )}
+
+                        {item.modifiers && item.modifiers.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {item.modifiers.map((m) => {
+                              const checked = activeMods.includes(m.key);
+                              return (
+                                <button
+                                  key={m.key}
+                                  type="button"
+                                  onClick={() => toggleMod(item.id, m.key)}
+                                  className={`cursor-pointer rounded-[4px] border px-2 py-0.5 text-[11px] transition-colors ${
+                                    checked
+                                      ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                                      : "border-ivory/15 text-ivory/65 hover:border-champagne/40"
+                                  }`}
+                                >
+                                  {checked ? "✓ " : "+ "}
+                                  {pickVariantLabel(locale, m)}
+                                  {Number(m.priceDeltaGel) > 0
+                                    ? ` (+${formatPrice(m.priceDeltaGel)})`
+                                    : ""}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -695,17 +783,23 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
           </button>
         </form>
 
-        <div className="mt-8 border-t border-champagne/15 pt-6 text-center">
-          <p className="text-sm font-light text-ivory/75">
-            {t("conciergeNote")}
-          </p>
-          <p className="mt-2 font-serif text-2xl font-light text-champagne-light">
-            {t("phoneDisplay")}
-          </p>
-          <p className="mt-1 text-xs uppercase tracking-[0.22em] text-ivory-dim">
-            {t("hoursDisplay")}
-          </p>
-        </div>
+        {(settings.phone || localizedHours) && (
+          <div className="mt-8 border-t border-champagne/15 pt-6 text-center">
+            <p className="text-sm font-light text-ivory/75">
+              {t("conciergeNote")}
+            </p>
+            {settings.phone && (
+              <p className="mt-2 font-serif text-2xl font-light text-champagne-light">
+                {settings.phone}
+              </p>
+            )}
+            {localizedHours && (
+              <p className="mt-1 text-xs uppercase tracking-[0.22em] text-ivory-dim">
+                {localizedHours}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

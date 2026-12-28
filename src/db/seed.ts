@@ -55,6 +55,12 @@ async function seed() {
           maxQuantity: item.maxQuantity,
           quickCounts: item.quickCounts,
           variants: item.variants,
+          imageUrl: item.imageUrl,
+          station: item.station,
+          dietaryTags: item.dietaryTags,
+          modifiers: item.modifiers,
+          availableFrom: item.availableFrom,
+          availableUntil: item.availableUntil,
           updatedAt: new Date(),
         },
       });

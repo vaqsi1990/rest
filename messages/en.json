@@ -1,12 +1,11 @@
 {
   "Metadata": {
-    "title": "NextRestaurant — Modern Georgian Fine Dining & Qvevri Cellar",
-    "description": "A luxury Georgian fine-dining destination in Tbilisi. Trilingual seasonal menu (KA, RU, EN), open-fire gastronomy, rare qvevri wines, and online reservations."
+    "title": "Modern Dining & Table Ordering",
+    "description": "Seasonal menu in Georgian, Russian, and English, QR table ordering, takeaway pickup, and online reservations."
   },
   "Nav": {
-    "brand": "NextRestaurant",
-    "story": "Story",
-    "experiences": "Experiences",
+    "story": "About",
+    "experiences": "Spaces",
     "menu": "Menu",
     "reviews": "Reviews",
     "reserve": "Reserve",
@@ -16,34 +15,23 @@
     "closeMenu": "Close navigation menu"
   },
   "Hero": {
-    "badge": "Tbilisi • Georgian Fine Dining",
-    "titleLine1": "The art of fire, clay &",
-    "titleAccent": "timeless hospitality",
-    "subtitle": "Centuries-old Georgian recipes reimagined over glowing wood embers, paired with rare qvevri wines in an intimate candlelit sanctuary.",
     "primaryCta": "Reserve a Table",
     "secondaryCta": "Explore Menu",
-    "hoursLabel": "Opening Hours",
-    "hours": "Daily 11:00 – 23:30",
-    "addressLabel": "Location",
-    "address": "24 Rustaveli Ave, Tbilisi",
-    "ratingLabel": "Guest Rating",
-    "ratingValue": "4.9 / 5.0",
-    "scrollHint": "Scroll to explore",
     "slides": [
       {
-        "eyebrow": "welcome to our delicious corner",
-        "title": "Cook With Love",
-        "subtitle": "We have a proper passion for cooking. Love is the secret ingredient that makes all our meals taste better and magical."
+        "eyebrow": "welcome",
+        "title": "Cook With Care",
+        "subtitle": "Seasonal ingredients, thoughtful preparation, and warm hospitality for every table."
       },
       {
-        "eyebrow": "take a sip of our ancient wines",
-        "title": "The Finest Qvevri",
-        "subtitle": "From fire-kissed Georgian dishes to amber qvevri wines, every plate and every glass is served with the same devotion."
+        "eyebrow": "from the cellar & bar",
+        "title": "Fresh Pours Daily",
+        "subtitle": "Browse our live menu, order straight from your table QR code, or book ahead."
       },
       {
-        "eyebrow": "the most delicious flavor combos",
-        "title": "The Food Heaven",
-        "subtitle": "Experimentation in the kitchen and a focus on excellence are among our main driving forces in cooking."
+        "eyebrow": "made to order",
+        "title": "Every Plate Counts",
+        "subtitle": "Customize portions, sizes, and add-ons directly from your phone."
       }
     ],
     "prevSlide": "Previous slide",
@@ -52,129 +40,111 @@
   },
   "Marquee": {
     "items": [
-      "Rare Qvevri Vintages",
-      "Hand-Pleated Khinkali",
-      "Live Wood-Fire Ketsi",
-      "Seasonal Farm Produce",
-      "Timeless Hospitality"
+      "QR Table Ordering",
+      "Trilingual Live Menu",
+      "Custom Sizes & Counts",
+      "Takeaway Pickup",
+      "Online Reservations"
     ]
   },
   "Story": {
-    "eyebrow": "Our Philosophy",
-    "title": "Heritage crafted for the modern palate",
-    "lead": "Our kitchen unites the depth of Kakhetian wine cellars, highland Racha spices, and contemporary culinary precision.",
-    "body": "Every morning begins with hand-selected farm harvests: artisanal Imeretian cheese, Svanetian salt, wild herbs, and dishes kissed by oak embers — turning every evening into a memorable ritual.",
-    "quote": "“True luxury lives in the honesty of ingredients and the warmth with which every guest is welcomed.”",
-    "chefName": "Davit Maisuradze",
-    "chefRole": "Executive Chef & Co-Founder",
-    "imageCaption": "Open-Fire Hearth • Clay Ketsi"
-  },
-  "Stats": {
-    "heritageLabel": "Years of Culinary Craft",
-    "heritageValue": "18",
-    "winesLabel": "Qvevri & Reserve Wines",
-    "winesValue": "120",
-    "ratingLabel": "Average Guest Rating",
-    "ratingValue": "4.9",
-    "localLabel": "Locally Sourced Ingredients",
-    "localValue": "100"
+    "eyebrow": "About Us",
+    "title": "Crafted fresh for every evening",
+    "imageCaption": "Open-Fire Hearth"
   },
   "Experiences": {
-    "eyebrow": "Signature Experiences",
-    "title": "Two worlds under one roof",
-    "subtitle": "Thoughtfully designed for candlelit evenings, executive dinners, and unforgettable celebrations.",
+    "eyebrow": "Dining",
+    "title": "Food & Drinks Under One Roof",
+    "subtitle": "Browse our full live menu with sizes, modifiers, and dietary tags — dine in or pick up.",
     "cards": [
       {
-        "tag": "Gastronomy",
-        "title": "Open-Fire Hearth Kitchen",
-        "description": "Watch classic khachapuri and clay-pan specialties come alive over glowing oak embers with contemporary plating.",
-        "detail": "Seasonal 7-course tasting journey"
+        "tag": "Kitchen",
+        "title": "Made-to-Order Plates",
+        "description": "Every dish is prepared fresh with flexible sizes, piece counts, and custom add-ons.",
+        "detail": "Live kitchen queue tracking"
       },
       {
-        "tag": "Cellar",
-        "title": "Qvevri Wine Library",
-        "description": "Over 120 sommelier-curated bottles from Kakheti, Imereti, and Kartli paired effortlessly to every course.",
-        "detail": "Bespoke cellar wine flights"
+        "tag": "Bar & Cellar",
+        "title": "Wines, Drinks & Glassware",
+        "description": "Order by glass, carafe, pitcher, or bottle straight from your table.",
+        "detail": "Routed directly to the bar"
       }
     ]
   },
   "Menu": {
-    "eyebrow": "Special selection",
+    "eyebrow": "Live Selection",
     "title": "From Our Menu",
-    "subtitle": "Every plate is prepared to order, honoring heritage techniques with subtle modern refinement.",
-    "featured": "Chef's Pick",
-    "featuredOnly": "Chef's Picks Only",
-    "allDishes": "All Dishes",
+    "subtitle": "Every plate is prepared to order.",
+    "featured": "Featured",
     "empty": "No dishes match the selected filter right now.",
     "currency": "₾",
     "perPieceUnit": "pc",
     "piecesShort": "pcs",
     "minPieces": "Min {count} pcs",
     "dishesCount": "{count} dishes",
-    "viewAll": "View All",
+    "viewAll": "View Full Menu",
     "viewLess": "Show Less",
     "pageTitle": "Our Menu",
-    "pageMetaTitle": "Our Menu — NextRestaurant",
-    "pageMetaDescription": "Explore our complete Georgian fine-dining menu: starters, open-fire mains, traditional desserts, and rare qvevri wines.",
+    "pageMetaTitle": "Menu",
+    "pageMetaDescription": "Explore our live menu with sizes, dietary tags, and online takeaway ordering.",
+    "takeawayCta": "Order Takeaway / Pickup",
+    "availableWindow": "Available {from}–{until}",
+    "modifiersHint": "Add-ons available",
     "groupScripts": {
       "starters": "To begin",
       "mains": "From the hearth",
-      "desserts": "Sweet dreams",
-      "drinks": "From the cellar"
+      "desserts": "Sweet finish",
+      "drinks": "From the bar"
     }
+  },
+  "Dietary": {
+    "all": "All",
+    "vegetarian": "Vegetarian",
+    "vegan": "Vegan",
+    "gluten_free": "Gluten-Free",
+    "spicy": "Spicy",
+    "nuts": "Contains Nuts",
+    "dairy": "Dairy",
+    "pork": "Pork",
+    "signature": "Signature"
   },
   "Categories": {
     "all": "All",
     "starters": "Starters",
     "mains": "Mains",
     "desserts": "Desserts",
-    "drinks": "Wines & Drinks"
+    "drinks": "Drinks"
   },
   "Testimonials": {
-    "eyebrow": "Guest & Press Acclaim",
-    "title": "Words from our table",
-    "items": [
-      {
-        "quote": "One of the most refined evenings in Tbilisi. The Adjarian khachapuri and qvevri Saperavi were simply extraordinary.",
-        "author": "Nino Kapanadze",
-        "role": "Culinary Writer • Tbilisi"
-      },
-      {
-        "quote": "Breathtaking candlelight atmosphere, thoughtful pacing, and hospitality worthy of Europe's finest dining rooms.",
-        "author": "Alexander Volkov",
-        "role": "Sommelier • Guest"
-      },
-      {
-        "quote": "From the glowing basalt arches to the silky garlic shkmeruli, every single detail feels crafted for an unforgettable night.",
-        "author": "Clara Lindqvist",
-        "role": "Travel & Dining Editor"
-      }
-    ]
+    "eyebrow": "Verified Guest Feedback",
+    "title": "What guests say"
   },
   "Reservation": {
-    "eyebrow": "Online Concierge",
+    "eyebrow": "Table Booking",
     "title": "Reserve Your Table",
-    "subtitle": "Select your preferred evening and party size — our host team will confirm your reservation shortly.",
+    "subtitle": "Select your preferred date, time, and party size — our team will confirm shortly.",
     "quickGuestsLabel": "Quick party size",
     "nameLabel": "Full Name",
-    "namePlaceholder": "Giorgi Beridze",
+    "namePlaceholder": "Your full name",
     "emailLabel": "Email Address",
-    "emailPlaceholder": "giorgi@example.com",
+    "emailPlaceholder": "you@example.com",
     "phoneLabel": "Phone Number",
-    "phonePlaceholder": "+995 555 12 34 56",
+    "phonePlaceholder": "+995 ...",
     "guestsLabel": "Party Size",
     "dateLabel": "Date & Time",
     "notesLabel": "Special Requests (optional)",
-    "notesPlaceholder": "e.g., window table, celebration, allergies...",
+    "notesPlaceholder": "e.g., allergies, high chair, celebration...",
     "submit": "Confirm Reservation",
     "submitting": "Sending...",
-    "success": "Thank you. Your reservation request has been received — our host will confirm shortly.",
+    "success": "Thank you. Your reservation request has been received — our team will confirm shortly.",
     "errorValidation": "Please fill out all required fields accurately.",
-    "errorDbNotConfigured": "To save reservations, set your Neon PostgreSQL DATABASE_URL in .env.local and run npm run db:push.",
+    "errorPastDate": "Please choose a future date and time.",
+    "errorOutsideHours": "Please choose a time within opening hours ({open}:00 – {close}:00).",
+    "errorSlotFull": "That time slot is full for this party size. Please choose another time.",
+    "errorRateLimited": "Too many requests. Please wait a few minutes and try again.",
+    "errorClosed": "Online reservations are temporarily paused.",
     "errorGeneric": "Could not submit your reservation. Please try again later.",
-    "conciergeNote": "For parties larger than 6 or private cellar dining, contact our concierge directly.",
-    "phoneDisplay": "+995 32 240 00 24",
-    "hoursDisplay": "Daily • 11:00 – 23:30",
+    "conciergeNote": "For larger groups or private events, please contact us directly.",
     "closeLabel": "Close reservation dialog",
     "preorderTitle": "Pre-Order Dishes (optional)",
     "preorderSubtitle": "Select dishes from our live menu to have them prepared for your arrival.",
@@ -186,27 +156,40 @@
     "piecesCount": "{count} pcs",
     "minPieces": "Min {count} pcs",
     "addPieces": "Add {count} pcs",
-    "add": "Add"
-  },
-  "DbStatus": {
-    "connected": "Neon PostgreSQL connected • Live menu",
-    "fallback": "Showing sample menu (Neon DATABASE_URL not configured yet)"
+    "add": "Add",
+    "modifiersLabel": "Add-ons"
   },
   "Footer": {
-    "description": "Modern Georgian gastronomy, live wood fire, and rare qvevri wines in the heart of Tbilisi.",
+    "description": "Live digital menu, table QR ordering, takeaway pickup, and online reservations.",
     "navigationTitle": "Navigation",
     "visitTitle": "Visit & Contact",
     "hoursTitle": "Opening Hours",
-    "address": "24 Rustaveli Ave, 0108 Tbilisi",
-    "hours": "Mon–Sun: 11:00 – 23:30",
-    "phone": "+995 32 240 00 24",
-    "email": "concierge@nextrestaurant.ge",
     "rights": "All rights reserved.",
-    "tagline": "Est. 2008 • Tbilisi, Georgia"
+    "mapsLink": "Open in Google Maps",
+    "instagramLink": "Instagram",
+    "wifiLabel": "Guest Wi-Fi"
+  },
+  "Takeaway": {
+    "title": "Takeaway / Pickup Order",
+    "subtitle": "Order fresh dishes for pickup directly from our kitchen.",
+    "guestNameLabel": "Your Name",
+    "guestNamePlaceholder": "Your name",
+    "guestPhoneLabel": "Phone Number",
+    "guestPhonePlaceholder": "+995 ...",
+    "notesLabel": "Notes (optional)",
+    "notesPlaceholder": "Pickup time or dietary notes…",
+    "submit": "Place Pickup Order",
+    "submitting": "Sending…",
+    "successTitle": "Pickup Order Received",
+    "successBody": "Order {number} has been sent to our kitchen. We will contact you if needed.",
+    "total": "Total",
+    "errorValidation": "Please add at least one item and enter your name and phone number.",
+    "errorRateLimited": "Too many requests. Please wait a moment and try again.",
+    "errorGeneric": "Could not place pickup order. Please try again."
   },
   "TableOrder": {
     "tableLabel": "Table {code}",
-    "subtitle": "Browse our seasonal menu and send your order straight to our kitchen.",
+    "subtitle": "Browse our live menu and send your order straight to our kitchen.",
     "searchPlaceholder": "Search dishes…",
     "add": "Add",
     "addPieces": "Add {count} pcs",
@@ -214,23 +197,45 @@
     "pieceShort": "pc",
     "minPieces": "Min {count} pcs",
     "sizeLabel": "Size / Option",
+    "modifiersLabel": "Add-ons & Options",
     "inCartCount": "{count} in cart",
+    "outsideSchedule": "Available {from}–{until}",
     "reviewOrder": "Review Order",
     "yourOrder": "Your Table Order",
     "guestNameLabel": "Your Name (optional)",
-    "guestNamePlaceholder": "e.g., Nino",
+    "guestNamePlaceholder": "Your name",
     "notesLabel": "Kitchen Notes (optional)",
-    "notesPlaceholder": "e.g., no cilantro, extra spicy, allergies…",
+    "notesPlaceholder": "Allergies or special instructions…",
     "placeOrder": "Place Order",
     "placingOrder": "Sending Order…",
+    "subtotal": "Subtotal",
+    "serviceCharge": "Service Charge ({percent}%)",
     "total": "Total",
     "itemsCount": "{count} item(s)",
-    "ordersButton": "My Orders",
-    "orderPlacedTitle": "Order Sent to Kitchen",
-    "orderPlacedSubtitle": "Track your live preparation status right here.",
+    "ordersButton": "Bill & Orders",
+    "orderPlacedTitle": "Order Sent",
+    "orderPlacedSubtitle": "Track your live preparation status and combined table bill here.",
+    "combinedTabTitle": "Combined Table Bill (Unpaid)",
     "orderNumber": "Order",
     "orderMore": "Order More",
     "clearCart": "Clear Cart",
+    "callWaiter": "Call Waiter",
+    "requestBillCash": "Bill (Cash)",
+    "requestBillCard": "Bill (Card)",
+    "serviceRequestSent": "Staff notified — someone will be right with you.",
+    "serviceRequestError": "Could not send request. Please try again.",
+    "pinTitle": "Enter Table PIN",
+    "pinSubtitle": "Please enter the PIN printed on your table card to place orders.",
+    "pinPlaceholder": "PIN code",
+    "pinSubmit": "Unlock Table",
+    "pinInvalid": "Incorrect table PIN. Please check the card on your table.",
+    "wifiLabel": "Wi-Fi",
+    "feedbackTitle": "How was your experience?",
+    "feedbackPlaceholder": "Tell us what you loved or how we can improve…",
+    "feedbackSubmit": "Send Feedback",
+    "feedbackThanks": "Thank you for your feedback!",
+    "feedbackGoogleCta": "Share on Google Maps ↗",
+    "errorRateLimited": "Too many orders from this device. Please wait a few minutes.",
     "errorGeneric": "Could not place your order. Please try again.",
     "unavailableTitle": "Table Unavailable",
     "unavailableBody": "This QR code is inactive or invalid. Please ask your server for assistance.",

@@ -6,6 +6,14 @@ import { formatQuantityLabel } from "@/lib/menu-helpers";
 import { getOrderDelayInfo } from "@/lib/order-workflow";
 import type { StaffSession, TableOrderRecord } from "@/lib/store";
 
+type KitchenMenuItem = {
+  id: number;
+  nameEn: string;
+  category: string;
+  station: "kitchen" | "bar";
+  isAvailable: boolean;
+};
+
 function playChime() {
   try {
     const AudioCtx =
@@ -26,7 +34,7 @@ function playChime() {
     osc.start();
     osc.stop(ctx.currentTime + 0.45);
   } catch {
-    // ignore autoplay restriction errors
+    // ignore autoplay restriction
   }
 }
 
@@ -44,6 +52,43 @@ function elapsedLabel(createdAt: string, nowMs: number): string {
   return mins === 0 ? "Just now" : `${mins}m ago`;
 }
 
+function printKitchenTicket(order: TableOrderRecord, station: "all" | "kitchen" | "bar") {
+  const visibleItems =
+    station === "all"
+      ? order.items
+      : order.items.filter((it) => it.station === station);
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const itemsHtml = visibleItems
+    .map((it) => {
+      const qty = formatQuantityLabel(it.quantity, it.pricingUnit, "pcs");
+      const v = it.variantLabelEn ? ` [${esc(it.variantLabelEn)}]` : "";
+      const mods =
+        it.selectedModifiers && it.selectedModifiers.length > 0
+          ? `<div class="mods">+ ${it.selectedModifiers.map((m) => esc(m.labelEn)).join(", ")}</div>`
+          : "";
+      return `<div class="row"><b>${esc(qty)}</b> ${esc(it.itemNameEn)}${v}${mods}</div>`;
+    })
+    .join("");
+  const win = window.open("", "_blank", "width=340,height=600");
+  if (!win) return;
+  win.document.write(
+    `<!doctype html><html><head><title>${esc(order.orderNumber)}</title><style>
+      body{font-family:monospace;width:72mm;margin:0 auto;padding:8px;color:#000}
+      h1{font-size:20px;margin:0} .meta{font-size:12px;margin:4px 0 8px;border-bottom:1px dashed #000;padding-bottom:6px}
+      .row{font-size:14px;margin:6px 0} .mods{font-size:12px;padding-left:14px}
+      .note{margin-top:8px;border-top:1px dashed #000;padding-top:6px;font-size:13px}
+    </style></head><body>
+      <h1>${order.orderType === "TAKEAWAY" ? "TAKEAWAY" : `TABLE ${esc(order.tableCode)}`}</h1>
+      <div class="meta">${esc(order.orderNumber)} · ${esc(formatClock(order.createdAt))}${order.guestName ? `<br>Guest: ${esc(order.guestName)}` : ""}${order.guestPhone ? ` · ${esc(order.guestPhone)}` : ""}<br>Station: ${station.toUpperCase()}</div>
+      ${itemsHtml}
+      ${order.notes ? `<div class="note"><b>NOTE:</b> ${esc(order.notes)}</div>` : ""}
+      <script>window.onload=function(){window.print();}</script>
+    </body></html>`
+  );
+  win.document.close();
+}
+
 export function KitchenDisplay({
   initialOrders,
   staff,
@@ -58,12 +103,22 @@ export function KitchenDisplay({
   const [sseConnected, setSseConnected] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [view, setView] = useState<"active" | "completed">("active");
+  const [station, setStation] = useState<"all" | "kitchen" | "bar">("all");
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
   const seenIdsRef = useRef<Set<number>>(
     new Set(initialOrders.map((o) => o.id))
   );
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+
+  // Stock / 86 drawer
+  const [stockOpen, setStockOpen] = useState(false);
+  const [menuList, setMenuList] = useState<KitchenMenuItem[]>([]);
+  const [loadingMenu, setLoadingMenu] = useState(false);
+  const [togglingMenuId, setTogglingMenuId] = useState<number | null>(null);
 
   function showToast(type: "success" | "error", message: string) {
     setToast({ type, message });
@@ -107,12 +162,50 @@ export function KitchenDisplay({
     });
     es.onerror = () => setSseConnected(false);
 
-    const fallback = window.setInterval(fetchOrders, 15000);
+    // 4s fallback poll keeps serverless deployments snappy
+    const fallback = window.setInterval(fetchOrders, 4000);
     return () => {
       es.close();
       window.clearInterval(fallback);
     };
   }, [fetchOrders]);
+
+  async function openStockDrawer() {
+    setStockOpen(true);
+    setLoadingMenu(true);
+    try {
+      const res = await fetch("/api/kitchen/menu", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { items: KitchenMenuItem[] };
+        setMenuList(d.items);
+      }
+    } finally {
+      setLoadingMenu(false);
+    }
+  }
+
+  async function toggleSoldOut(item: KitchenMenuItem) {
+    setTogglingMenuId(item.id);
+    try {
+      const res = await fetch(`/api/kitchen/menu/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isAvailable: !item.isAvailable }),
+      });
+      if (res.ok) {
+        const d = (await res.json()) as { item: KitchenMenuItem };
+        setMenuList((prev) =>
+          prev.map((m) => (m.id === item.id ? d.item : m))
+        );
+        showToast(
+          "success",
+          `${d.item.nameEn} marked ${d.item.isAvailable ? "AVAILABLE" : "SOLD OUT (86)"}`
+        );
+      }
+    } finally {
+      setTogglingMenuId(null);
+    }
+  }
 
   async function transitionOrder(order: TableOrderRecord, toStatus: string) {
     setUpdatingId(order.id);
@@ -160,16 +253,25 @@ export function KitchenDisplay({
     router.refresh();
   }
 
+  const stationFilteredOrders = useMemo(() => {
+    if (station === "all") return orders;
+    return orders.filter((o) => o.items.some((it) => it.station === station));
+  }, [orders, station]);
+
   const columns = useMemo(() => {
-    const newOrders = orders.filter((o) => o.status === "NEW");
-    const accepted = orders.filter((o) => o.status === "ACCEPTED");
-    const preparing = orders.filter((o) => o.status === "PREPARING");
-    const ready = orders.filter((o) => o.status === "READY");
-    const completed = orders.filter(
+    const newOrders = stationFilteredOrders.filter((o) => o.status === "NEW");
+    const accepted = stationFilteredOrders.filter(
+      (o) => o.status === "ACCEPTED"
+    );
+    const preparing = stationFilteredOrders.filter(
+      (o) => o.status === "PREPARING"
+    );
+    const ready = stationFilteredOrders.filter((o) => o.status === "READY");
+    const completed = stationFilteredOrders.filter(
       (o) => o.status === "SERVED" || o.status === "CANCELLED"
     );
     return { newOrders, accepted, preparing, ready, completed };
-  }, [orders]);
+  }, [stationFilteredOrders]);
 
   const activeCount =
     columns.newOrders.length +
@@ -180,18 +282,24 @@ export function KitchenDisplay({
   function renderTicket(order: TableOrderRecord) {
     const busy = updatingId === order.id;
     const timing = getOrderDelayInfo(order, nowMs);
+    const ticketItems =
+      station === "all"
+        ? order.items
+        : order.items.filter((it) => it.station === station);
 
     const borderClass = timing.isDelayed
       ? "border-red-400/70"
-      : order.status === "NEW"
-        ? "border-champagne/60"
-        : order.status === "ACCEPTED"
-          ? "border-amber-300/50"
-          : order.status === "PREPARING"
-            ? "border-sky-400/50"
-            : order.status === "READY"
-              ? "border-emerald-400/55"
-              : "border-ivory/15";
+      : order.orderType === "TAKEAWAY"
+        ? "border-violet-400/60"
+        : order.status === "NEW"
+          ? "border-champagne/60"
+          : order.status === "ACCEPTED"
+            ? "border-amber-300/50"
+            : order.status === "PREPARING"
+              ? "border-sky-400/50"
+              : order.status === "READY"
+                ? "border-emerald-400/55"
+                : "border-ivory/15";
 
     return (
       <article
@@ -200,9 +308,16 @@ export function KitchenDisplay({
       >
         <div className="flex items-start justify-between gap-3 border-b border-champagne/15 pb-3">
           <div>
-            <p className="font-serif text-3xl font-normal tracking-wide text-champagne-light">
-              {order.tableCode}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-serif text-3xl font-normal tracking-wide text-champagne-light">
+                {order.orderType === "TAKEAWAY" ? "PICKUP" : order.tableCode}
+              </p>
+              {order.orderType === "TAKEAWAY" && (
+                <span className="rounded-[4px] border border-violet-400/50 bg-violet-500/20 px-2 py-0.5 text-[10px] uppercase tracking-wider text-violet-200">
+                  Takeaway
+                </span>
+              )}
+            </div>
             <p className="text-xs uppercase tracking-[0.14em] text-ivory-dim">
               {order.orderNumber} · {order.tableName}
             </p>
@@ -220,26 +335,46 @@ export function KitchenDisplay({
                 Delayed {timing.stageMinutes}m
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => printKitchenTicket(order, station)}
+              className="cursor-pointer rounded-[4px] border border-ivory/20 px-2 py-0.5 text-[10px] uppercase tracking-wider text-ivory/75 hover:border-champagne hover:text-champagne-light"
+            >
+              Print
+            </button>
           </div>
         </div>
 
-        {order.guestName && (
+        {(order.guestName || order.guestPhone) && (
           <p className="mt-3 text-sm text-ivory/75">
-            Guest: <span className="text-ivory">{order.guestName}</span>
+            Guest: <span className="text-ivory">{order.guestName || "—"}</span>
+            {order.guestPhone ? ` · ${order.guestPhone}` : ""}
           </p>
         )}
 
-        <ul className="mt-4 space-y-2">
-          {order.items.map((item) => (
-            <li key={item.id} className="flex flex-wrap items-baseline gap-2 text-base">
-              <span className="inline-block min-w-[2.2rem] rounded-[4px] bg-champagne/20 px-1.5 py-0.5 text-center text-sm text-champagne-light">
-                {formatQuantityLabel(item.quantity, item.pricingUnit, "pcs")}
-              </span>
-              <span className="font-medium text-ivory">{item.itemNameEn}</span>
-              {item.variantLabelEn && (
-                <span className="rounded-[4px] border border-champagne/45 bg-champagne/15 px-2 py-0.5 text-xs uppercase tracking-wider text-champagne-light">
-                  {item.variantLabelEn}
+        <ul className="mt-4 space-y-2.5">
+          {ticketItems.map((item) => (
+            <li key={item.id} className="space-y-1">
+              <div className="flex flex-wrap items-baseline gap-2 text-base">
+                <span className="inline-block min-w-[2.2rem] rounded-[4px] bg-champagne/20 px-1.5 py-0.5 text-center text-sm text-champagne-light">
+                  {formatQuantityLabel(item.quantity, item.pricingUnit, "pcs")}
                 </span>
+                <span className="font-medium text-ivory">{item.itemNameEn}</span>
+                {item.variantLabelEn && (
+                  <span className="rounded-[4px] border border-champagne/45 bg-champagne/15 px-2 py-0.5 text-xs uppercase tracking-wider text-champagne-light">
+                    {item.variantLabelEn}
+                  </span>
+                )}
+                {item.station === "bar" && (
+                  <span className="rounded-[4px] border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-sky-200">
+                    Bar
+                  </span>
+                )}
+              </div>
+              {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                <p className="pl-11 text-xs text-emerald-200">
+                  + {item.selectedModifiers.map((m) => m.labelEn).join(", ")}
+                </p>
               )}
             </li>
           ))}
@@ -328,12 +463,30 @@ export function KitchenDisplay({
                 {restaurantName}
               </p>
               <p className="text-[11px] uppercase tracking-[0.24em] text-champagne">
-                Kitchen Display · {staff.staffName} ({staff.role})
+                Kitchen Display · {staff.staffName}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Station Filter */}
+            <div className="flex overflow-hidden rounded-[6px] border border-champagne/25">
+              {(["all", "kitchen", "bar"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStation(st)}
+                  className={`cursor-pointer px-3 py-2 text-xs uppercase tracking-wider ${
+                    station === st
+                      ? "bg-champagne text-noir"
+                      : "text-ivory/75 hover:text-ivory"
+                  }`}
+                >
+                  {st === "all" ? "All" : st === "kitchen" ? "Kitchen" : "Bar"}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setView("active")}
@@ -354,7 +507,15 @@ export function KitchenDisplay({
                   : "border-champagne/25 text-ivory/75 hover:border-champagne"
               }`}
             >
-              Completed / Served ({columns.completed.length})
+              Done ({columns.completed.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={openStockDrawer}
+              className="cursor-pointer rounded-[6px] border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs uppercase tracking-wider text-amber-200 hover:bg-amber-500/20"
+            >
+              Stock / 86
             </button>
 
             <span
@@ -364,7 +525,7 @@ export function KitchenDisplay({
                   : "border-champagne/30 text-champagne-light"
               }`}
             >
-              {sseConnected ? "● Live SSE" : "Syncing…"}
+              {sseConnected ? "● Live" : "Syncing"}
             </span>
 
             <button
@@ -410,7 +571,6 @@ export function KitchenDisplay({
 
         {view === "active" ? (
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-            {/* NEW */}
             <section className="space-y-4">
               <div className="flex items-center justify-between border-b border-champagne/30 pb-3">
                 <h2 className="text-sm font-medium uppercase tracking-[0.2em] text-champagne-light">
@@ -429,11 +589,10 @@ export function KitchenDisplay({
               )}
             </section>
 
-            {/* ACCEPTED */}
             <section className="space-y-4">
               <div className="flex items-center justify-between border-b border-amber-300/35 pb-3">
                 <h2 className="text-sm font-medium uppercase tracking-[0.2em] text-amber-200">
-                  Accepted Orders
+                  Accepted
                 </h2>
                 <span className="rounded-[4px] bg-amber-500/20 px-2.5 py-0.5 text-xs text-amber-200">
                   {columns.accepted.length}
@@ -448,11 +607,10 @@ export function KitchenDisplay({
               )}
             </section>
 
-            {/* PREPARING */}
             <section className="space-y-4">
               <div className="flex items-center justify-between border-b border-sky-400/35 pb-3">
                 <h2 className="text-sm font-medium uppercase tracking-[0.2em] text-sky-200">
-                  Preparing Orders
+                  Preparing
                 </h2>
                 <span className="rounded-[4px] bg-sky-500/20 px-2.5 py-0.5 text-xs text-sky-200">
                   {columns.preparing.length}
@@ -467,11 +625,10 @@ export function KitchenDisplay({
               )}
             </section>
 
-            {/* READY */}
             <section className="space-y-4">
               <div className="flex items-center justify-between border-b border-emerald-400/35 pb-3">
                 <h2 className="text-sm font-medium uppercase tracking-[0.2em] text-emerald-200">
-                  Ready to Serve
+                  Ready
                 </h2>
                 <span className="rounded-[4px] bg-emerald-500/20 px-2.5 py-0.5 text-xs text-emerald-200">
                   {columns.ready.length}
@@ -516,7 +673,10 @@ export function KitchenDisplay({
                     </div>
                     <ul className="mt-3 space-y-1 text-sm text-ivory/80">
                       {order.items.map((it) => (
-                        <li key={it.id} className="flex flex-wrap items-center gap-2">
+                        <li
+                          key={it.id}
+                          className="flex flex-wrap items-center gap-2"
+                        >
                           <span>
                             {formatQuantityLabel(
                               it.quantity,
@@ -554,6 +714,72 @@ export function KitchenDisplay({
           </div>
         )}
       </main>
+
+      {/* Stock / 86 Drawer Modal */}
+      {stockOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-end bg-noir/75 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setStockOpen(false);
+          }}
+        >
+          <div className="flex h-full w-full max-w-md flex-col border-l border-champagne/25 bg-noir-2 p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-champagne/15 pb-4">
+              <div>
+                <h2 className="font-serif text-2xl font-light text-ivory">
+                  Quick Stock / 86
+                </h2>
+                <p className="text-xs text-ivory-dim">
+                  Instantly hide sold-out items from the live menu &amp; QR codes.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStockOpen(false)}
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/25 text-ivory/80"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 flex-1 space-y-2 overflow-y-auto">
+              {loadingMenu ? (
+                <p className="py-12 text-center text-sm text-ivory-dim">
+                  Loading menu…
+                </p>
+              ) : (
+                menuList.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 rounded-[6px] border border-champagne/15 bg-noir px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-ivory">
+                        {item.nameEn}
+                      </p>
+                      <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
+                        {item.category} · {item.station}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={togglingMenuId === item.id}
+                      onClick={() => toggleSoldOut(item)}
+                      className={`cursor-pointer rounded-[6px] border px-3 py-1.5 text-xs uppercase tracking-wider ${
+                        item.isAvailable
+                          ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-red-500/15 hover:text-red-200"
+                          : "border-red-400/45 bg-red-500/20 text-red-200 hover:bg-emerald-500/15 hover:text-emerald-200"
+                      }`}
+                    >
+                      {item.isAvailable ? "In Stock" : "Sold Out"}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

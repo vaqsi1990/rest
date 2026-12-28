@@ -10,12 +10,32 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import {
+  DIETARY_TAGS,
+  MENU_STATIONS,
   PRICING_UNITS,
+  SERVICE_REQUEST_TYPES,
+  type DietaryTag,
+  type MenuItemModifier,
   type MenuItemVariant,
+  type MenuStation,
   type PricingUnit,
+  type SelectedOrderModifier,
+  type ServiceRequestType,
 } from "@/lib/menu-helpers";
 
-export { PRICING_UNITS, type MenuItemVariant, type PricingUnit };
+export {
+  DIETARY_TAGS,
+  MENU_STATIONS,
+  PRICING_UNITS,
+  SERVICE_REQUEST_TYPES,
+  type DietaryTag,
+  type MenuItemModifier,
+  type MenuItemVariant,
+  type MenuStation,
+  type PricingUnit,
+  type SelectedOrderModifier,
+  type ServiceRequestType,
+};
 
 export const MENU_CATEGORIES = [
   "starters",
@@ -62,6 +82,15 @@ export const menuItems = pgTable("menu_items", {
     .$type<MenuItemVariant[]>()
     .default([])
     .notNull(),
+  imageUrl: text("image_url"),
+  station: varchar("station", { length: 16 }).default("kitchen").notNull(),
+  dietaryTags: jsonb("dietary_tags").$type<DietaryTag[]>().default([]).notNull(),
+  modifiers: jsonb("modifiers")
+    .$type<MenuItemModifier[]>()
+    .default([])
+    .notNull(),
+  availableFrom: varchar("available_from", { length: 5 }),
+  availableUntil: varchar("available_until", { length: 5 }),
   isFeatured: boolean("is_featured").default(false).notNull(),
   isAvailable: boolean("is_available").default(true).notNull(),
   allowPreorder: boolean("allow_preorder").default(true).notNull(),
@@ -111,6 +140,10 @@ export const reservationItems = pgTable("reservation_items", {
   pricingUnit: varchar("pricing_unit", { length: 16 })
     .default("portion")
     .notNull(),
+  selectedModifiers: jsonb("selected_modifiers")
+    .$type<SelectedOrderModifier[]>()
+    .default([])
+    .notNull(),
   unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
   quantity: integer("quantity").default(1).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -122,6 +155,7 @@ export const restaurantTables = pgTable("restaurant_tables", {
   name: varchar("name", { length: 80 }).notNull(),
   seats: integer("seats").default(4).notNull(),
   qrToken: varchar("qr_token", { length: 64 }).notNull().unique(),
+  tablePin: varchar("table_pin", { length: 12 }),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -130,17 +164,31 @@ export const restaurantTables = pgTable("restaurant_tables", {
 export const tableOrders = pgTable("table_orders", {
   id: serial("id").primaryKey(),
   orderNumber: varchar("order_number", { length: 24 }).notNull().unique(),
+  orderType: varchar("order_type", { length: 16 }).default("DINE_IN").notNull(),
   tableId: integer("table_id").references(() => restaurantTables.id, {
     onDelete: "set null",
   }),
   tableCode: varchar("table_code", { length: 30 }).notNull(),
   tableName: varchar("table_name", { length: 80 }).notNull(),
   guestName: varchar("guest_name", { length: 120 }),
+  guestPhone: varchar("guest_phone", { length: 40 }),
   notes: text("notes"),
   locale: varchar("locale", { length: 5 }).default("ka").notNull(),
   status: varchar("status", { length: 24 }).default("NEW").notNull(),
   version: integer("version").default(1).notNull(),
+  subtotalGel: numeric("subtotal_gel", { precision: 10, scale: 2 })
+    .default("0.00")
+    .notNull(),
+  serviceChargePercent: integer("service_charge_percent").default(0).notNull(),
+  serviceChargeGel: numeric("service_charge_gel", { precision: 10, scale: 2 })
+    .default("0.00")
+    .notNull(),
   totalGel: numeric("total_gel", { precision: 10, scale: 2 }).notNull(),
+  paymentStatus: varchar("payment_status", { length: 16 })
+    .default("UNPAID")
+    .notNull(),
+  paymentMethod: varchar("payment_method", { length: 16 }),
+  paidAt: timestamp("paid_at"),
   acceptedAt: timestamp("accepted_at"),
   preparingAt: timestamp("preparing_at"),
   readyAt: timestamp("ready_at"),
@@ -171,6 +219,11 @@ export const tableOrderItems = pgTable("table_order_items", {
   pricingUnit: varchar("pricing_unit", { length: 16 })
     .default("portion")
     .notNull(),
+  selectedModifiers: jsonb("selected_modifiers")
+    .$type<SelectedOrderModifier[]>()
+    .default([])
+    .notNull(),
+  station: varchar("station", { length: 16 }).default("kitchen").notNull(),
   unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
   quantity: integer("quantity").default(1).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -189,35 +242,63 @@ export const tableOrderStatusHistory = pgTable("table_order_status_history", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const serviceRequests = pgTable("service_requests", {
+  id: serial("id").primaryKey(),
+  tableId: integer("table_id").references(() => restaurantTables.id, {
+    onDelete: "set null",
+  }),
+  tableCode: varchar("table_code", { length: 30 }).notNull(),
+  tableName: varchar("table_name", { length: 80 }).notNull(),
+  type: varchar("type", { length: 32 }).notNull(),
+  note: text("note"),
+  status: varchar("status", { length: 16 }).default("OPEN").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  resolvedAt: timestamp("resolved_at"),
+});
+
+export const guestReviews = pgTable("guest_reviews", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").references(() => tableOrders.id, {
+    onDelete: "set null",
+  }),
+  tableCode: varchar("table_code", { length: 30 }).notNull(),
+  guestName: varchar("guest_name", { length: 80 }),
+  rating: integer("rating").notNull(),
+  comment: text("comment"),
+  isPublished: boolean("is_published").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export const restaurantSettings = pgTable("restaurant_settings", {
   id: integer("id").primaryKey().default(1),
   restaurantName: varchar("restaurant_name", { length: 120 })
     .default("NextRestaurant")
     .notNull(),
-  phone: varchar("phone", { length: 60 }).default("+995 32 240 00 24").notNull(),
-  email: varchar("email", { length: 160 })
-    .default("concierge@nextrestaurant.ge")
-    .notNull(),
-  addressEn: text("address_en")
-    .default("24 Rustaveli Ave, 0108 Tbilisi")
-    .notNull(),
-  addressKa: text("address_ka")
-    .default("რუსთაველის გამზ. 24, 0108 თბილისი")
-    .notNull(),
-  addressRu: text("address_ru")
-    .default("пр. Руставели 24, 0108 Тбилиси")
-    .notNull(),
-  hoursEn: varchar("hours_en", { length: 120 })
-    .default("Mon–Sun: 11:00 – 23:30")
-    .notNull(),
-  hoursKa: varchar("hours_ka", { length: 120 })
-    .default("ორშ–კვი: 11:00 – 23:30")
-    .notNull(),
-  hoursRu: varchar("hours_ru", { length: 120 })
-    .default("Пн–Вс: 11:00 – 23:30")
-    .notNull(),
+  phone: varchar("phone", { length: 60 }).default("").notNull(),
+  email: varchar("email", { length: 160 }).default("").notNull(),
+  addressEn: text("address_en").default("").notNull(),
+  addressKa: text("address_ka").default("").notNull(),
+  addressRu: text("address_ru").default("").notNull(),
+  hoursEn: varchar("hours_en", { length: 120 }).default("Mon–Sun: 11:00 – 23:00").notNull(),
+  hoursKa: varchar("hours_ka", { length: 120 }).default("ორშ–კვი: 11:00 – 23:00").notNull(),
+  hoursRu: varchar("hours_ru", { length: 120 }).default("Пн–Вс: 11:00 – 23:00").notNull(),
   maxPartySize: integer("max_party_size").default(20).notNull(),
   reservationsOpen: boolean("reservations_open").default(true).notNull(),
+  publicBaseUrl: text("public_base_url").default("").notNull(),
+  serviceChargePercent: integer("service_charge_percent").default(10).notNull(),
+  openingHour: integer("opening_hour").default(11).notNull(),
+  closingHour: integer("closing_hour").default(23).notNull(),
+  totalSeats: integer("total_seats").default(40).notNull(),
+  takeawayEnabled: boolean("takeaway_enabled").default(true).notNull(),
+  wifiName: varchar("wifi_name", { length: 80 }).default("").notNull(),
+  wifiPassword: varchar("wifi_password", { length: 80 }).default("").notNull(),
+  instagramUrl: text("instagram_url").default("").notNull(),
+  googleMapsUrl: text("google_maps_url").default("").notNull(),
+  googleReviewUrl: text("google_review_url").default("").notNull(),
+  telegramBotToken: text("telegram_bot_token").default("").notNull(),
+  telegramChatId: varchar("telegram_chat_id", { length: 80 }).default("").notNull(),
+  adminPasswordHash: text("admin_password_hash"),
+  kitchenPasswordHash: text("kitchen_password_hash"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
@@ -248,6 +329,10 @@ export type TableOrderStatusHistory =
   typeof tableOrderStatusHistory.$inferSelect;
 export type NewTableOrderStatusHistory =
   typeof tableOrderStatusHistory.$inferInsert;
+export type ServiceRequest = typeof serviceRequests.$inferSelect;
+export type NewServiceRequest = typeof serviceRequests.$inferInsert;
+export type GuestReview = typeof guestReviews.$inferSelect;
+export type NewGuestReview = typeof guestReviews.$inferInsert;
 export type RestaurantSettings = typeof restaurantSettings.$inferSelect;
 export type NewRestaurantSettings = typeof restaurantSettings.$inferInsert;
 export type AdminSession = typeof adminSessions.$inferSelect;

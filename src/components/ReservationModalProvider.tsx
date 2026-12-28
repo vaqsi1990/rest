@@ -9,10 +9,23 @@ import {
 } from "react";
 import { ReservationModal } from "./ReservationForm";
 
+export type ReservationPublicConfig = {
+  restaurantName: string;
+  phone: string;
+  hoursEn: string;
+  hoursKa: string;
+  hoursRu: string;
+  openingHour: number;
+  closingHour: number;
+  maxPartySize: number;
+  reservationsOpen: boolean;
+};
+
 type ReservationModalContextValue = {
   isOpen: boolean;
   open: () => void;
   close: () => void;
+  settings: ReservationPublicConfig;
 };
 
 const ReservationModalContext =
@@ -20,8 +33,10 @@ const ReservationModalContext =
 
 export function ReservationModalProvider({
   children,
+  settings,
 }: {
   children: ReactNode;
+  settings: ReservationPublicConfig;
 }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -29,9 +44,11 @@ export function ReservationModalProvider({
   const close = useCallback(() => setIsOpen(false), []);
 
   return (
-    <ReservationModalContext.Provider value={{ isOpen, open, close }}>
+    <ReservationModalContext.Provider
+      value={{ isOpen, open, close, settings }}
+    >
       {children}
-      {isOpen && <ReservationModal onClose={close} />}
+      {isOpen && <ReservationModal settings={settings} onClose={close} />}
     </ReservationModalContext.Provider>
   );
 }

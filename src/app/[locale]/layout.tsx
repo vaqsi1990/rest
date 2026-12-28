@@ -11,6 +11,7 @@ import {
 import { notFound } from "next/navigation";
 import { ReservationModalProvider } from "@/components/ReservationModalProvider";
 import { routing } from "@/i18n/routing";
+import { getPublicSettings } from "@/lib/menu";
 import "../globals.css";
 
 const cormorant = Cormorant_Garamond({
@@ -67,9 +68,12 @@ export async function generateMetadata({
   if (!hasLocale(routing.locales, locale)) {
     return {};
   }
-  const t = await getTranslations({ locale, namespace: "Metadata" });
+  const [t, settings] = await Promise.all([
+    getTranslations({ locale, namespace: "Metadata" }),
+    getPublicSettings(),
+  ]);
   return {
-    title: t("title"),
+    title: `${settings.restaurantName} — ${t("title")}`,
     description: t("description"),
   };
 }
@@ -81,6 +85,7 @@ export default async function LocaleLayout({ children, params }: Props) {
   }
 
   setRequestLocale(locale);
+  const settings = await getPublicSettings();
 
   return (
     <html
@@ -89,7 +94,21 @@ export default async function LocaleLayout({ children, params }: Props) {
     >
       <body className="min-h-screen overflow-x-hidden bg-noir font-sans font-light text-ivory antialiased selection:bg-champagne/30 selection:text-ivory">
         <NextIntlClientProvider>
-          <ReservationModalProvider>{children}</ReservationModalProvider>
+          <ReservationModalProvider
+            settings={{
+              restaurantName: settings.restaurantName,
+              phone: settings.phone,
+              hoursEn: settings.hoursEn,
+              hoursKa: settings.hoursKa,
+              hoursRu: settings.hoursRu,
+              openingHour: settings.openingHour,
+              closingHour: settings.closingHour,
+              maxPartySize: settings.maxPartySize,
+              reservationsOpen: settings.reservationsOpen,
+            }}
+          >
+            {children}
+          </ReservationModalProvider>
         </NextIntlClientProvider>
       </body>
     </html>

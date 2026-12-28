@@ -1,18 +1,26 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
 import {
   cartLineKey,
+  computeServiceCharge,
+  DIETARY_TAGS,
   formatMenuItemPriceRange,
   formatPrice,
   formatQuantityLabel,
+  isDishCurrentlyAvailable,
   pickLocalizedText,
   pickVariantLabel,
+  type DietaryTag,
+  type MenuItemModifier,
   type MenuItemVariant,
+  type MenuStation,
   type PricingUnit,
+  type SelectedOrderModifier,
+  type ServiceRequestType,
 } from "@/lib/menu-helpers";
 import { normalizeOrderStatus } from "@/lib/order-workflow";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -27,6 +35,12 @@ type OrderMenuItem = {
   maxQuantity: number;
   quickCounts: number[];
   variants: MenuItemVariant[];
+  imageUrl: string | null;
+  station: MenuStation;
+  dietaryTags: DietaryTag[];
+  modifiers: MenuItemModifier[];
+  availableFrom: string | null;
+  availableUntil: string | null;
   isFeatured: boolean;
   nameKa: string;
   nameRu: string;
@@ -39,6 +53,7 @@ type OrderMenuItem = {
 type CartEntry = {
   menuItemId: number;
   variantKey: string | null;
+  modifierKeys: string[];
   quantity: number;
 };
 
@@ -50,6 +65,10 @@ type TrackedOrder = {
   guestName: string | null;
   notes: string | null;
   status: string;
+  paymentStatus?: string;
+  subtotalGel?: string;
+  serviceChargePercent?: number;
+  serviceChargeGel?: string;
   totalGel: string;
   items: {
     id: number;
@@ -61,10 +80,18 @@ type TrackedOrder = {
     variantLabelKa?: string | null;
     variantLabelRu?: string | null;
     pricingUnit?: PricingUnit | string;
+    selectedModifiers?: SelectedOrderModifier[];
     unitPriceGel: string;
     quantity: number;
   }[];
   createdAt: string;
+};
+
+type TabSummary = {
+  subtotalGel: string;
+  serviceChargePercent: number;
+  serviceChargeGel: string;
+  totalGel: string;
 };
 
 const CATEGORIES = ["all", "starters", "mains", "desserts", "drinks"] as const;
@@ -88,15 +115,24 @@ const STATUS_BADGE: Record<string, string> = {
 
 export function TableOrderClient({
   restaurantName,
+  serviceChargePercent,
+  googleReviewUrl,
+  wifiName,
+  wifiPassword,
   table,
   items,
 }: {
   restaurantName: string;
+  serviceChargePercent: number;
+  googleReviewUrl: string;
+  wifiName: string;
+  wifiPassword: string;
   table: {
     code: string;
     name: string;
     seats: number;
     qrToken: string;
+    pinRequired: boolean;
   };
   items: OrderMenuItem[];
 }) {
@@ -104,13 +140,18 @@ export function TableOrderClient({
   const t = useTranslations("TableOrder");
   const tCat = useTranslations("Categories");
   const tMenu = useTranslations("Menu");
+  const tDiet = useTranslations("Dietary");
 
-  const storageKey = `nr_orders_${table.qrToken}`;
+  const pinStorageKey = `nr_pin_${table.qrToken}`;
 
   const [category, setCategory] = useState<CategoryFilter>("all");
+  const [dietFilter, setDietFilter] = useState<"all" | DietaryTag>("all");
   const [search, setSearch] = useState("");
   const [selectedVariantByItem, setSelectedVariantByItem] = useState<
     Record<number, string>
+  >({});
+  const [selectedModsByItem, setSelectedModsByItem] = useState<
+    Record<number, string[]>
   >({});
   const [cart, setCart] = useState<Record<string, CartEntry>>({});
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
@@ -120,79 +161,134 @@ export function TableOrderClient({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [trackedNumbers, setTrackedNumbers] = useState<string[]>([]);
-  const [trackedOrders, setTrackedOrders] = useState<TrackedOrder[]>([]);
+  // Table PIN state
+  const [pin, setPin] = useState("");
+  const [pinDraft, setPinDraft] = useState("");
+  const [pinLocked, setPinLocked] = useState(table.pinRequired);
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  // Combined Table Tab & Waiter Call
+  const [tabOrders, setTabOrders] = useState<TrackedOrder[]>([]);
+  const [tabSummary, setTabSummary] = useState<TabSummary | null>(null);
+  const [recentOrders, setRecentOrders] = useState<TrackedOrder[]>([]);
   const [showTracker, setShowTracker] = useState(false);
+  const [serviceMsg, setServiceMsg] = useState<string | null>(null);
+  const [callingService, setCallingService] = useState(false);
+
+  // Feedback
+  const [rating, setRating] = useState(0);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
+  const [sendingFeedback, setSendingFeedback] = useState(false);
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
   );
 
-  // Restore saved order numbers for this table session
+  // Restore saved PIN for this table session
   useEffect(() => {
-    let cancelled = false;
+    if (!table.pinRequired) return;
     queueMicrotask(() => {
-      if (cancelled) return;
       try {
-        const raw = window.sessionStorage.getItem(storageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw) as unknown;
-          if (Array.isArray(parsed)) {
-            const valid = parsed.filter(
-              (v): v is string => typeof v === "string"
-            );
-            if (valid.length > 0) setTrackedNumbers(valid);
-          }
+        const saved = window.sessionStorage.getItem(pinStorageKey);
+        if (saved) {
+          setPin(saved);
+          setPinLocked(false);
         }
       } catch {
         // ignore storage errors
       }
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [storageKey]);
+  }, [pinStorageKey, table.pinRequired]);
 
-  // Poll live status for tracked orders every 5s
-  useEffect(() => {
-    if (trackedNumbers.length === 0) return;
-
-    let cancelled = false;
-    async function poll() {
-      const results: TrackedOrder[] = [];
-      for (const orderNumber of trackedNumbers) {
-        try {
-          const res = await fetch(
-            `/api/table-orders/${encodeURIComponent(orderNumber)}?token=${encodeURIComponent(table.qrToken)}`,
-            { cache: "no-store" }
-          );
-          if (res.ok) {
-            const data = (await res.json()) as { order: TrackedOrder };
-            results.push(data.order);
-          }
-        } catch {
-          // ignore network hiccups
+  const fetchTab = useCallback(
+    async (pinToUse: string) => {
+      try {
+        const res = await fetch(
+          `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}&pin=${encodeURIComponent(pinToUse)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          pinRequired?: boolean;
+          orders?: TrackedOrder[];
+          summary?: TabSummary;
+        };
+        if (data.pinRequired) {
+          if (table.pinRequired) setPinLocked(true);
+          return;
         }
+        setTabOrders(data.orders ?? []);
+        setTabSummary(data.summary ?? null);
+      } catch {
+        // ignore network hiccup
       }
-      if (!cancelled) {
-        setTrackedOrders(results);
-      }
-    }
+    },
+    [table.qrToken, table.pinRequired]
+  );
 
-    poll();
-    const id = window.setInterval(poll, 5000);
+  useEffect(() => {
+    if (pinLocked) return;
+    const initTimer = window.setTimeout(() => {
+      void fetchTab(pin);
+    }, 0);
+    const id = window.setInterval(() => {
+      void fetchTab(pin);
+    }, 6000);
     return () => {
-      cancelled = true;
+      window.clearTimeout(initTimer);
       window.clearInterval(id);
     };
-  }, [trackedNumbers, table.qrToken]);
+  }, [pinLocked, pin, fetchTab]);
+
+  async function handleUnlockPin(e: FormEvent) {
+    e.preventDefault();
+    setPinError(null);
+    const candidate = pinDraft.trim();
+    if (!candidate) return;
+    const res = await fetch(
+      `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}&pin=${encodeURIComponent(candidate)}`,
+      { cache: "no-store" }
+    );
+    const data = (await res.json().catch(() => null)) as {
+      pinRequired?: boolean;
+      orders?: TrackedOrder[];
+      summary?: TabSummary;
+    } | null;
+    if (!res.ok || data?.pinRequired) {
+      setPinError(t("pinInvalid"));
+      return;
+    }
+    setPin(candidate);
+    setPinLocked(false);
+    setTabOrders(data?.orders ?? []);
+    setTabSummary(data?.summary ?? null);
+    try {
+      window.sessionStorage.setItem(pinStorageKey, candidate);
+    } catch {
+      // ignore
+    }
+  }
+
+  const allTrackedOrders = useMemo(() => {
+    const map = new Map<string, TrackedOrder>();
+    for (const o of tabOrders) map.set(o.orderNumber, o);
+    for (const o of recentOrders) {
+      if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  }, [tabOrders, recentOrders]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       const catOk = category === "all" || item.category === category;
-      if (!catOk) return false;
+      const dietOk =
+        dietFilter === "all" || item.dietaryTags.includes(dietFilter);
+      if (!catOk || !dietOk) return false;
       if (!q) return true;
       return (
         item.nameEn.toLowerCase().includes(q) ||
@@ -201,7 +297,15 @@ export function TableOrderClient({
         item.descriptionEn.toLowerCase().includes(q)
       );
     });
-  }, [items, category, search]);
+  }, [items, category, dietFilter, search]);
+
+  const presentDietaryTags = useMemo(() => {
+    const s = new Set<DietaryTag>();
+    for (const it of items) {
+      for (const tag of it.dietaryTags) s.add(tag);
+    }
+    return DIETARY_TAGS.filter((tKey) => s.has(tKey));
+  }, [items]);
 
   const cartLines = useMemo(() => {
     return Object.entries(cart)
@@ -211,14 +315,20 @@ export function TableOrderClient({
         const variant = entry.variantKey
           ? item.variants.find((v) => v.key === entry.variantKey) ?? null
           : null;
-        const unitPrice = variant
-          ? Number(variant.priceGel)
-          : Number(item.priceGel);
+        const mods = entry.modifierKeys
+          .map((k) => item.modifiers.find((m) => m.key === k))
+          .filter((m): m is MenuItemModifier => Boolean(m));
+        const modsDelta = mods.reduce((a, m) => a + Number(m.priceDeltaGel), 0);
+        const unitPrice =
+          (variant ? Number(variant.priceGel) : Number(item.priceGel)) +
+          modsDelta;
         return {
           key,
           item,
           variant,
           variantKey: variant?.key ?? null,
+          mods,
+          modifierKeys: entry.modifierKeys,
           qty: entry.quantity,
           unitPrice,
           lineTotal: unitPrice * entry.quantity,
@@ -227,30 +337,43 @@ export function TableOrderClient({
       .filter((v): v is NonNullable<typeof v> => v !== null);
   }, [cart, itemsById]);
 
-  const cartSummary = useMemo(() => {
-    let linesCount = 0;
-    let total = 0;
-    for (const c of cartLines) {
-      linesCount += 1;
-      total += c.lineTotal;
-    }
-    return { count: linesCount, total: total.toFixed(2) };
-  }, [cartLines]);
+  const cartTotals = useMemo(() => {
+    const subtotal = cartLines.reduce((sum, c) => sum + c.lineTotal, 0);
+    return {
+      count: cartLines.length,
+      ...computeServiceCharge(subtotal, serviceChargePercent),
+    };
+  }, [cartLines, serviceChargePercent]);
 
   function getActiveVariant(item: OrderMenuItem): MenuItemVariant | null {
     if (item.variants.length === 0) return null;
     const chosenKey = selectedVariantByItem[item.id];
-    return (
-      item.variants.find((v) => v.key === chosenKey) ?? item.variants[0]
-    );
+    return item.variants.find((v) => v.key === chosenKey) ?? item.variants[0];
+  }
+
+  function getActiveModKeys(item: OrderMenuItem): string[] {
+    return selectedModsByItem[item.id] ?? [];
+  }
+
+  function toggleModifier(itemId: number, modKey: string) {
+    setSelectedModsByItem((prev) => {
+      const cur = prev[itemId] ?? [];
+      return {
+        ...prev,
+        [itemId]: cur.includes(modKey)
+          ? cur.filter((k) => k !== modKey)
+          : [...cur, modKey],
+      };
+    });
   }
 
   function setLineQty(
     item: OrderMenuItem,
     variantKey: string | null,
+    modifierKeys: string[],
     targetQty: number
   ) {
-    const key = cartLineKey(item.id, variantKey);
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
     setQtyDrafts((prev) => {
       if (!(key in prev)) return prev;
       const copy = { ...prev };
@@ -274,6 +397,7 @@ export function TableOrderClient({
         [key]: {
           menuItemId: item.id,
           variantKey,
+          modifierKeys: [...modifierKeys].sort(),
           quantity: clamped,
         },
       };
@@ -283,22 +407,25 @@ export function TableOrderClient({
   function adjustLineQty(
     item: OrderMenuItem,
     variantKey: string | null,
+    modifierKeys: string[],
     delta: number
   ) {
-    const key = cartLineKey(item.id, variantKey);
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
     const current = cart[key]?.quantity ?? 0;
     if (delta > 0) {
-      if (current === 0) {
-        setLineQty(item, variantKey, item.minQuantity);
-      } else {
-        setLineQty(item, variantKey, current + delta);
-      }
+      setLineQty(
+        item,
+        variantKey,
+        modifierKeys,
+        current === 0 ? item.minQuantity : current + delta
+      );
     } else {
-      if (current <= item.minQuantity) {
-        setLineQty(item, variantKey, 0);
-      } else {
-        setLineQty(item, variantKey, current + delta);
-      }
+      setLineQty(
+        item,
+        variantKey,
+        modifierKeys,
+        current <= item.minQuantity ? 0 : current + delta
+      );
     }
   }
 
@@ -308,20 +435,47 @@ export function TableOrderClient({
     }
   }
 
-  function commitQtyDraft(item: OrderMenuItem, variantKey: string | null) {
-    const key = cartLineKey(item.id, variantKey);
+  function commitQtyDraft(
+    item: OrderMenuItem,
+    variantKey: string | null,
+    modifierKeys: string[]
+  ) {
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
     const raw = qtyDrafts[key];
     if (raw === undefined) return;
-    if (raw.trim() === "" || Number(raw) === 0) {
-      setLineQty(item, variantKey, 0);
-      return;
-    }
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setLineQty(item, variantKey, 0);
-      return;
+    setLineQty(
+      item,
+      variantKey,
+      modifierKeys,
+      Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0
+    );
+  }
+
+  async function sendServiceCall(type: ServiceRequestType) {
+    setCallingService(true);
+    setServiceMsg(null);
+    try {
+      const res = await fetch("/api/table-calls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          qrToken: table.qrToken,
+          pin,
+          type,
+        }),
+      });
+      if (!res.ok) {
+        setServiceMsg(t("serviceRequestError"));
+        return;
+      }
+      setServiceMsg(t("serviceRequestSent"));
+      window.setTimeout(() => setServiceMsg(null), 5000);
+    } catch {
+      setServiceMsg(t("serviceRequestError"));
+    } finally {
+      setCallingService(false);
     }
-    setLineQty(item, variantKey, Math.floor(parsed));
   }
 
   async function handlePlaceOrder(event: FormEvent<HTMLFormElement>) {
@@ -337,12 +491,14 @@ export function TableOrderClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           qrToken: table.qrToken,
+          pin,
           guestName,
           notes,
           locale,
           items: cartLines.map((c) => ({
             menuItemId: c.item.id,
             variantKey: c.variantKey,
+            modifierKeys: c.modifierKeys,
             quantity: c.qty,
           })),
         }),
@@ -353,32 +509,27 @@ export function TableOrderClient({
         error?: string;
       } | null;
 
+      if (res.status === 429) {
+        setError(t("errorRateLimited"));
+        return;
+      }
+      if (res.status === 403 && data?.error === "invalid_pin") {
+        setPinLocked(true);
+        setReviewOpen(false);
+        return;
+      }
       if (!res.ok || !data?.order) {
         setError(t("errorGeneric"));
         return;
       }
 
-      const nextNumbers = [
-        data.order.orderNumber,
-        ...trackedNumbers.filter((n) => n !== data.order!.orderNumber),
-      ].slice(0, 10);
-
-      setTrackedNumbers(nextNumbers);
-      setTrackedOrders((prev) => [
-        data.order!,
-        ...prev.filter((o) => o.orderNumber !== data.order!.orderNumber),
-      ]);
-      try {
-        window.sessionStorage.setItem(storageKey, JSON.stringify(nextNumbers));
-      } catch {
-        // ignore storage errors
-      }
-
+      setRecentOrders((prev) => [data.order!, ...prev]);
       setCart({});
       setQtyDrafts({});
       setNotes("");
       setReviewOpen(false);
       setShowTracker(true);
+      await fetchTab(pin);
     } catch {
       setError(t("errorGeneric"));
     } finally {
@@ -386,10 +537,65 @@ export function TableOrderClient({
     }
   }
 
-  const activeOrderCount = trackedOrders.filter((o) => {
-    const s = normalizeOrderStatus(o.status);
-    return s !== "SERVED" && s !== "CANCELLED";
-  }).length;
+  async function handleSendFeedback(e: FormEvent) {
+    e.preventDefault();
+    if (rating < 1 || rating > 5) return;
+    setSendingFeedback(true);
+    try {
+      const latestServed = allTrackedOrders.find(
+        (o) => normalizeOrderStatus(o.status) === "SERVED"
+      );
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          qrToken: table.qrToken,
+          orderId: latestServed?.id ?? null,
+          guestName,
+          rating,
+          comment: feedbackComment,
+        }),
+      });
+      if (res.ok) {
+        setFeedbackSubmitted(true);
+      }
+    } finally {
+      setSendingFeedback(false);
+    }
+  }
+
+  if (pinLocked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-noir px-4">
+        <div className="w-full max-w-sm rounded-[6px] border border-champagne/30 bg-noir-2 p-8 text-center shadow-2xl">
+          <p className="eyebrow">{restaurantName}</p>
+          <p className="mt-2 text-xs uppercase tracking-[0.2em] text-champagne-light">
+            {t("tableLabel", { code: table.code })} · {table.name}
+          </p>
+          <h1 className="mt-4 font-serif text-3xl font-light text-ivory">
+            {t("pinTitle")}
+          </h1>
+          <p className="mt-2 text-sm text-ivory/75">{t("pinSubtitle")}</p>
+          <form onSubmit={handleUnlockPin} className="mt-6 space-y-4">
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              autoFocus
+              value={pinDraft}
+              onChange={(e) => setPinDraft(e.target.value)}
+              placeholder={t("pinPlaceholder")}
+              className="w-full rounded-[6px] border border-champagne/30 bg-noir px-4 py-3 text-center font-mono text-xl tracking-[0.35em] text-champagne-light outline-none focus:border-champagne"
+            />
+            {pinError && <p className="text-sm text-red-200">{pinError}</p>}
+            <button type="submit" className="btn-lux-solid w-full cursor-pointer">
+              {t("pinSubmit")}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-noir pb-28 text-ivory">
@@ -414,24 +620,71 @@ export function TableOrderClient({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {trackedNumbers.length > 0 && (
+            {allTrackedOrders.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowTracker((prev) => !prev)}
                 className="cursor-pointer rounded-[6px] border border-champagne/35 bg-champagne/10 px-3 py-2 text-xs uppercase tracking-wider text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
               >
-                {t("ordersButton")}{" "}
-                {activeOrderCount > 0 ? `(${activeOrderCount})` : ""}
+                {t("ordersButton")} ({allTrackedOrders.length})
               </button>
             )}
             <LanguageSwitcher />
           </div>
         </div>
+
+        {/* Waiter Call & Bill Bar */}
+        <div className="border-t border-champagne/10 bg-noir-2/70">
+          <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 px-4 py-2">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={callingService}
+                onClick={() => sendServiceCall("CALL_WAITER")}
+                className="cursor-pointer rounded-[6px] border border-champagne/30 bg-noir px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:border-champagne disabled:opacity-50"
+              >
+                🔔 {t("callWaiter")}
+              </button>
+              <button
+                type="button"
+                disabled={callingService}
+                onClick={() => sendServiceCall("REQUEST_BILL_CASH")}
+                className="cursor-pointer rounded-[6px] border border-emerald-400/30 bg-noir px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-emerald-200 hover:border-emerald-400 disabled:opacity-50"
+              >
+                💵 {t("requestBillCash")}
+              </button>
+              <button
+                type="button"
+                disabled={callingService}
+                onClick={() => sendServiceCall("REQUEST_BILL_CARD")}
+                className="cursor-pointer rounded-[6px] border border-sky-400/30 bg-noir px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-sky-200 hover:border-sky-400 disabled:opacity-50"
+              >
+                💳 {t("requestBillCard")}
+              </button>
+            </div>
+            {wifiName && (
+              <p className="text-[11px] text-ivory-dim">
+                {t("wifiLabel")}:{" "}
+                <span className="text-ivory/85">{wifiName}</span>
+                {wifiPassword ? ` / ${wifiPassword}` : ""}
+              </p>
+            )}
+          </div>
+        </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-4 py-6 sm:py-10">
-        {/* Live Order Tracker Panel */}
-        {showTracker && trackedOrders.length > 0 && (
+        {serviceMsg && (
+          <div
+            role="status"
+            className="mb-6 rounded-[6px] border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-center text-sm text-emerald-200"
+          >
+            {serviceMsg}
+          </div>
+        )}
+
+        {/* Combined Table Bill & Live Order Tracker */}
+        {showTracker && allTrackedOrders.length > 0 && (
           <section className="mb-8 space-y-4 rounded-[6px] border border-champagne/30 bg-noir-2 p-5 sm:p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -451,14 +704,47 @@ export function TableOrderClient({
               </button>
             </div>
 
+            {tabSummary && tabOrders.length > 0 && (
+              <div className="rounded-[6px] border border-champagne/40 bg-champagne/10 p-4">
+                <p className="text-xs uppercase tracking-[0.2em] text-champagne">
+                  {t("combinedTabTitle")}
+                </p>
+                <div className="mt-2 space-y-1 text-sm">
+                  <div className="flex justify-between text-ivory/80">
+                    <span>{t("subtotal")}</span>
+                    <span>
+                      {tabSummary.subtotalGel} {tMenu("currency")}
+                    </span>
+                  </div>
+                  {tabSummary.serviceChargePercent > 0 && (
+                    <div className="flex justify-between text-ivory/80">
+                      <span>
+                        {t("serviceCharge", {
+                          percent: tabSummary.serviceChargePercent,
+                        })}
+                      </span>
+                      <span>
+                        {tabSummary.serviceChargeGel} {tMenu("currency")}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between border-t border-champagne/25 pt-2 font-serif text-xl text-champagne-light">
+                    <span>{t("total")}</span>
+                    <span>
+                      {tabSummary.totalGel} {tMenu("currency")}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-4 pt-2">
-              {trackedOrders.map((order) => {
+              {allTrackedOrders.map((order) => {
                 const normalizedStatus = normalizeOrderStatus(order.status);
                 const stepIdx = PROGRESS_STEPS.indexOf(
                   normalizedStatus as (typeof PROGRESS_STEPS)[number]
                 );
-                const statusKey = normalizedStatus.toLowerCase();
-                const statusLabel = t(`status.${statusKey}`);
+                const statusLabel = t(`status.${normalizedStatus.toLowerCase()}`);
 
                 return (
                   <article
@@ -466,21 +752,26 @@ export function TableOrderClient({
                     className="rounded-[6px] border border-champagne/20 bg-noir p-4 sm:p-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                          {t("orderNumber")}:{" "}
-                          <span className="text-champagne-light">
-                            {order.orderNumber}
+                      <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
+                        {t("orderNumber")}:{" "}
+                        <span className="text-champagne-light">
+                          {order.orderNumber}
+                        </span>
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {order.paymentStatus === "PAID" && (
+                          <span className="rounded-[4px] border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-emerald-200">
+                            {t("status.paid")}
                           </span>
-                        </p>
+                        )}
+                        <span
+                          className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
+                            STATUS_BADGE[normalizedStatus] ?? STATUS_BADGE.NEW
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
                       </div>
-                      <span
-                        className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
-                          STATUS_BADGE[normalizedStatus] ?? STATUS_BADGE.NEW
-                        }`}
-                      >
-                        {statusLabel}
-                      </span>
                     </div>
 
                     {normalizedStatus !== "CANCELLED" && (
@@ -519,26 +810,37 @@ export function TableOrderClient({
                         return (
                           <li
                             key={it.id}
-                            className="flex items-center justify-between gap-3"
+                            className="flex items-start justify-between gap-3"
                           >
-                            <span>
-                              {formatQuantityLabel(
-                                it.quantity,
-                                it.pricingUnit,
-                                t("pieceShort")
-                              )}{" "}
-                              {pickLocalizedText(
-                                locale,
-                                it.itemNameKa,
-                                it.itemNameRu,
-                                it.itemNameEn
-                              )}
+                            <div>
+                              <span>
+                                {formatQuantityLabel(
+                                  it.quantity,
+                                  it.pricingUnit,
+                                  t("pieceShort")
+                                )}{" "}
+                                {pickLocalizedText(
+                                  locale,
+                                  it.itemNameKa,
+                                  it.itemNameRu,
+                                  it.itemNameEn
+                                )}
+                              </span>
                               {vLabel && (
                                 <span className="ml-2 rounded-[4px] border border-champagne/30 bg-champagne/10 px-1.5 py-0.5 text-[11px] text-champagne-light">
                                   {vLabel}
                                 </span>
                               )}
-                            </span>
+                              {it.selectedModifiers &&
+                                it.selectedModifiers.length > 0 && (
+                                  <p className="mt-0.5 text-xs text-ivory-dim">
+                                    +{" "}
+                                    {it.selectedModifiers
+                                      .map((m) => pickVariantLabel(locale, m))
+                                      .join(", ")}
+                                  </p>
+                                )}
+                            </div>
                             <span className="shrink-0 text-champagne-light">
                               {(Number(it.unitPriceGel) * it.quantity).toFixed(
                                 2
@@ -560,6 +862,67 @@ export function TableOrderClient({
                 );
               })}
             </div>
+
+            {/* Post-Meal Rating / Google Review Funnel */}
+            <div className="border-t border-champagne/15 pt-5">
+              {feedbackSubmitted ? (
+                <div className="rounded-[6px] border border-emerald-400/30 bg-emerald-500/10 p-4 text-center">
+                  <p className="text-sm text-emerald-200">
+                    {t("feedbackThanks")}
+                  </p>
+                  {rating >= 4 && googleReviewUrl && (
+                    <a
+                      href={googleReviewUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-lux mt-4 inline-flex"
+                    >
+                      {t("feedbackGoogleCta")}
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleSendFeedback} className="space-y-3">
+                  <p className="text-center font-serif text-xl text-ivory">
+                    {t("feedbackTitle")}
+                  </p>
+                  <div className="flex justify-center gap-2">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setRating(star)}
+                        className={`cursor-pointer text-3xl transition-transform hover:scale-110 ${
+                          star <= rating ? "text-champagne" : "text-ivory/25"
+                        }`}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                  {rating > 0 && (
+                    <>
+                      <textarea
+                        rows={2}
+                        value={feedbackComment}
+                        onChange={(e) => setFeedbackComment(e.target.value)}
+                        placeholder={t("feedbackPlaceholder")}
+                        className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3.5 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                      />
+                      <div className="flex justify-center">
+                        <button
+                          type="submit"
+                          disabled={sendingFeedback}
+                          className="btn-lux-solid cursor-pointer"
+                        >
+                          {t("feedbackSubmit")}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </form>
+              )}
+            </div>
           </section>
         )}
 
@@ -577,7 +940,7 @@ export function TableOrderClient({
         </div>
 
         {/* Filters */}
-        <div className="mt-7 space-y-4">
+        <div className="mt-7 space-y-3">
           <input
             type="search"
             value={search}
@@ -602,9 +965,39 @@ export function TableOrderClient({
               </button>
             ))}
           </div>
+
+          {presentDietaryTags.length > 0 && (
+            <div className="flex flex-wrap justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDietFilter("all")}
+                className={`cursor-pointer rounded-[4px] border px-2.5 py-1 text-[11px] uppercase tracking-wider ${
+                  dietFilter === "all"
+                    ? "border-champagne/60 bg-champagne/15 text-champagne-light"
+                    : "border-ivory/15 text-ivory/55"
+                }`}
+              >
+                {tDiet("all")}
+              </button>
+              {presentDietaryTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setDietFilter(tag)}
+                  className={`cursor-pointer rounded-[4px] border px-2.5 py-1 text-[11px] uppercase tracking-wider ${
+                    dietFilter === tag
+                      ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                      : "border-ivory/15 text-ivory/60 hover:border-champagne/40"
+                  }`}
+                >
+                  {tDiet(tag)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Menu List */}
+        {/* Menu Cards */}
         <div className="mt-8 grid gap-4 sm:grid-cols-2">
           {filteredItems.map((item) => {
             const name = pickLocalizedText(
@@ -621,219 +1014,283 @@ export function TableOrderClient({
             );
 
             const activeVariant = getActiveVariant(item);
-            const activeKey = cartLineKey(item.id, activeVariant?.key ?? null);
+            const activeMods = getActiveModKeys(item);
+            const activeKey = cartLineKey(
+              item.id,
+              activeVariant?.key ?? null,
+              activeMods
+            );
             const qty = cart[activeKey]?.quantity ?? 0;
-            const activePriceGel = activeVariant
-              ? activeVariant.priceGel
-              : item.priceGel;
+            const modsDelta = activeMods.reduce((acc, k) => {
+              const m = item.modifiers.find((x) => x.key === k);
+              return acc + (m ? Number(m.priceDeltaGel) : 0);
+            }, 0);
+            const activePriceNum =
+              (activeVariant
+                ? Number(activeVariant.priceGel)
+                : Number(item.priceGel)) + modsDelta;
+            const availableNow = isDishCurrentlyAvailable(item);
 
-            const totalLinesForDish = cartLines.filter(
-              (l) => l.item.id === item.id
-            );
-            const totalUnitsForDish = totalLinesForDish.reduce(
-              (acc, l) => acc + l.qty,
-              0
-            );
-            const hasOtherVariantsInCart =
-              item.variants.length > 0 && totalUnitsForDish > qty;
-
+            const totalUnitsForDish = cartLines
+              .filter((l) => l.item.id === item.id)
+              .reduce((acc, l) => acc + l.qty, 0);
             const draftVal = qtyDrafts[activeKey];
-            const inputDisplay =
-              draftVal !== undefined ? draftVal : String(qty);
+            const inputDisplay = draftVal !== undefined ? draftVal : String(qty);
 
             return (
               <article
                 key={item.id}
-                className={`flex flex-col justify-between rounded-[6px] border p-5 transition-colors ${
-                  totalUnitsForDish > 0
-                    ? "border-champagne/55 bg-noir-2"
-                    : "border-champagne/18 bg-noir-2/70"
+                className={`flex flex-col justify-between overflow-hidden rounded-[6px] border transition-colors ${
+                  !availableNow
+                    ? "border-ivory/10 bg-noir-2/40 opacity-65"
+                    : totalUnitsForDish > 0
+                      ? "border-champagne/55 bg-noir-2"
+                      : "border-champagne/18 bg-noir-2/70"
                 }`}
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="font-serif text-xl font-normal text-champagne-light">
-                      {name}
-                    </h3>
-                    <span className="shrink-0 text-right font-sans text-base text-ivory">
-                      {activeVariant
-                        ? `${formatPrice(activePriceGel)} ${tMenu("currency")}${item.pricingUnit === "piece" ? ` / ${t("pieceShort")}` : ""}`
-                        : formatMenuItemPriceRange(
-                            item,
-                            tMenu("currency"),
-                            t("pieceShort")
-                          )}
-                    </span>
-                  </div>
+                {item.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={item.imageUrl}
+                    alt={name}
+                    className="h-44 w-full border-b border-champagne/15 object-cover"
+                  />
+                )}
 
-                  <p className="mt-2 text-sm font-light leading-relaxed text-ivory/80">
-                    {description}
-                  </p>
-
-                  {item.pricingUnit === "piece" && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
-                        {t("minPieces", { count: item.minQuantity })}
-                      </span>
-                      {hasOtherVariantsInCart && (
-                        <span className="rounded-[4px] border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200">
-                          {t("inCartCount", {
-                            count: formatQuantityLabel(
-                              totalUnitsForDish,
-                              item.pricingUnit,
+                <div className="flex flex-1 flex-col justify-between p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-serif text-xl font-normal text-champagne-light">
+                        {name}
+                      </h3>
+                      <span className="shrink-0 text-right font-sans text-base text-ivory">
+                        {activeVariant || modsDelta > 0
+                          ? `${formatPrice(activePriceNum)} ${tMenu("currency")}${item.pricingUnit === "piece" ? ` / ${t("pieceShort")}` : ""}`
+                          : formatMenuItemPriceRange(
+                              item,
+                              tMenu("currency"),
                               t("pieceShort")
-                            ),
+                            )}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-sm font-light leading-relaxed text-ivory/80">
+                      {description}
+                    </p>
+
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {item.pricingUnit === "piece" && (
+                        <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                          {t("minPieces", { count: item.minQuantity })}
+                        </span>
+                      )}
+                      {item.dietaryTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-[4px] border border-ivory/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-ivory/65"
+                        >
+                          {tDiet(tag)}
+                        </span>
+                      ))}
+                      {!availableNow && item.availableFrom && item.availableUntil && (
+                        <span className="rounded-[4px] border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-amber-200">
+                          {t("outsideSchedule", {
+                            from: item.availableFrom,
+                            until: item.availableUntil,
                           })}
                         </span>
                       )}
                     </div>
-                  )}
 
-                  {item.pricingUnit !== "piece" && hasOtherVariantsInCart && (
-                    <p className="mt-2 text-[11px] text-emerald-200">
-                      {t("inCartCount", { count: String(totalUnitsForDish) })}
-                    </p>
-                  )}
+                    {/* Size / Variant Selector */}
+                    {item.variants.length > 0 && (
+                      <div className="mt-3.5">
+                        <p className="mb-1.5 text-[10px] uppercase tracking-[0.18em] text-ivory-dim">
+                          {t("sizeLabel")}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.variants.map((v) => {
+                            const isSelected = activeVariant?.key === v.key;
+                            return (
+                              <button
+                                key={v.key}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedVariantByItem((prev) => ({
+                                    ...prev,
+                                    [item.id]: v.key,
+                                  }))
+                                }
+                                className={`cursor-pointer rounded-[6px] border px-2.5 py-1.5 text-xs transition-colors ${
+                                  isSelected
+                                    ? "border-champagne bg-champagne/20 text-champagne-light"
+                                    : "border-champagne/20 text-ivory/75 hover:border-champagne/50"
+                                }`}
+                              >
+                                {pickVariantLabel(locale, v)}{" "}
+                                <span className="text-ivory/60">
+                                  {formatPrice(v.priceGel)} {tMenu("currency")}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-                  {/* Size / Variant Selector */}
-                  {item.variants.length > 0 && (
-                    <div className="mt-3.5">
-                      <p className="mb-1.5 text-[10px] uppercase tracking-[0.18em] text-ivory-dim">
-                        {t("sizeLabel")}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.variants.map((v) => {
-                          const isSelected = activeVariant?.key === v.key;
-                          const vQty =
-                            cart[cartLineKey(item.id, v.key)]?.quantity ?? 0;
+                    {/* Modifiers / Add-ons */}
+                    {item.modifiers.length > 0 && (
+                      <div className="mt-3.5">
+                        <p className="mb-1.5 text-[10px] uppercase tracking-[0.18em] text-ivory-dim">
+                          {t("modifiersLabel")}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.modifiers.map((m) => {
+                            const checked = activeMods.includes(m.key);
+                            return (
+                              <button
+                                key={m.key}
+                                type="button"
+                                onClick={() => toggleModifier(item.id, m.key)}
+                                className={`cursor-pointer rounded-[6px] border px-2.5 py-1 text-xs transition-colors ${
+                                  checked
+                                    ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-200"
+                                    : "border-ivory/20 text-ivory/70 hover:border-champagne/40"
+                                }`}
+                              >
+                                {checked ? "✓ " : "+ "}
+                                {pickVariantLabel(locale, m)}
+                                {Number(m.priceDeltaGel) > 0
+                                  ? ` (+${formatPrice(m.priceDeltaGel)} ${tMenu("currency")})`
+                                  : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Quick Counts */}
+                    {item.quickCounts.length > 0 && availableNow && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {item.quickCounts.map((count) => {
+                          const activeCount = qty === count;
                           return (
                             <button
-                              key={v.key}
+                              key={count}
                               type="button"
                               onClick={() =>
-                                setSelectedVariantByItem((prev) => ({
-                                  ...prev,
-                                  [item.id]: v.key,
-                                }))
+                                setLineQty(
+                                  item,
+                                  activeVariant?.key ?? null,
+                                  activeMods,
+                                  count
+                                )
                               }
-                              className={`cursor-pointer rounded-[6px] border px-2.5 py-1.5 text-xs transition-colors ${
-                                isSelected
-                                  ? "border-champagne bg-champagne/20 text-champagne-light"
-                                  : "border-champagne/20 text-ivory/75 hover:border-champagne/50"
+                              className={`cursor-pointer rounded-[6px] border px-2.5 py-1 text-xs transition-colors ${
+                                activeCount
+                                  ? "border-champagne bg-champagne font-medium text-noir"
+                                  : "border-champagne/25 text-champagne-light/90 hover:border-champagne"
                               }`}
                             >
-                              {pickVariantLabel(locale, v)}{" "}
-                              <span className="text-ivory/60">
-                                {formatPrice(v.priceGel)} {tMenu("currency")}
-                              </span>
-                              {vQty > 0 && (
-                                <span className="ml-1.5 rounded-[3px] bg-champagne px-1 text-[10px] font-medium text-noir">
-                                  {vQty}
-                                </span>
-                              )}
+                              {item.pricingUnit === "piece"
+                                ? t("piecesCount", { count })
+                                : `${count}×`}
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
-                  {/* Quick Counts (e.g., 5, 10, 15, 20 pcs for Khinkali) */}
-                  {item.quickCounts.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {item.quickCounts.map((count) => {
-                        const activeCount = qty === count;
-                        return (
-                          <button
-                            key={count}
-                            type="button"
-                            onClick={() =>
-                              setLineQty(
-                                item,
-                                activeVariant?.key ?? null,
-                                count
-                              )
-                            }
-                            className={`cursor-pointer rounded-[6px] border px-2.5 py-1 text-xs transition-colors ${
-                              activeCount
-                                ? "border-champagne bg-champagne text-noir font-medium"
-                                : "border-champagne/25 text-champagne-light/90 hover:border-champagne"
-                            }`}
-                          >
-                            {item.pricingUnit === "piece"
-                              ? t("piecesCount", { count })
-                              : `${count}×`}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                  <div className="mt-5 flex items-center justify-between gap-3">
+                    {qty > 0 ? (
+                      <span className="text-xs text-champagne-light">
+                        {(activePriceNum * qty).toFixed(2)} {tMenu("currency")}
+                      </span>
+                    ) : totalUnitsForDish > 0 ? (
+                      <span className="text-xs text-emerald-200">
+                        {t("inCartCount", {
+                          count: formatQuantityLabel(
+                            totalUnitsForDish,
+                            item.pricingUnit,
+                            t("pieceShort")
+                          ),
+                        })}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
 
-                <div className="mt-5 flex items-center justify-between gap-3">
-                  {qty > 0 ? (
-                    <span className="text-xs text-champagne-light">
-                      {(Number(activePriceGel) * qty).toFixed(2)}{" "}
-                      {tMenu("currency")}
-                    </span>
-                  ) : (
-                    <span />
-                  )}
-
-                  {qty === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        adjustLineQty(item, activeVariant?.key ?? null, 1)
-                      }
-                      className="cursor-pointer rounded-[6px] border border-champagne/40 px-4 py-2 text-xs uppercase tracking-[0.16em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
-                    >
-                      {item.pricingUnit === "piece" && item.minQuantity > 1
-                        ? `+ ${t("addPieces", { count: item.minQuantity })}`
-                        : `+ ${t("add")}`}
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-2">
+                    {!availableNow ? null : qty === 0 ? (
                       <button
                         type="button"
                         onClick={() =>
-                          adjustLineQty(item, activeVariant?.key ?? null, -1)
+                          adjustLineQty(
+                            item,
+                            activeVariant?.key ?? null,
+                            activeMods,
+                            1
+                          )
                         }
-                        aria-label={`Remove ${name}`}
-                        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/35 text-base text-ivory hover:border-champagne"
+                        className="cursor-pointer rounded-[6px] border border-champagne/40 px-4 py-2 text-xs uppercase tracking-[0.16em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
                       >
-                        −
+                        {item.pricingUnit === "piece" && item.minQuantity > 1
+                          ? `+ ${t("addPieces", { count: item.minQuantity })}`
+                          : `+ ${t("add")}`}
                       </button>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        aria-label={`Quantity for ${name}`}
-                        value={inputDisplay}
-                        onChange={(e) =>
-                          handleQtyDraftChange(activeKey, e.target.value)
-                        }
-                        onBlur={() =>
-                          commitQtyDraft(item, activeVariant?.key ?? null)
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adjustLineQty(
+                              item,
+                              activeVariant?.key ?? null,
+                              activeMods,
+                              -1
+                            )
                           }
-                        }}
-                        className="h-9 w-14 rounded-[6px] border border-champagne/35 bg-noir text-center text-sm font-medium text-champagne-light outline-none focus:border-champagne"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          adjustLineQty(item, activeVariant?.key ?? null, 1)
-                        }
-                        aria-label={`Add ${name}`}
-                        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne bg-champagne text-base text-noir hover:bg-champagne-light"
-                      >
-                        +
-                      </button>
-                    </div>
-                  )}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/35 text-base text-ivory hover:border-champagne"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={inputDisplay}
+                          onChange={(e) =>
+                            handleQtyDraftChange(activeKey, e.target.value)
+                          }
+                          onBlur={() =>
+                            commitQtyDraft(
+                              item,
+                              activeVariant?.key ?? null,
+                              activeMods
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.currentTarget.blur();
+                          }}
+                          className="h-9 w-14 rounded-[6px] border border-champagne/35 bg-noir text-center text-sm font-medium text-champagne-light outline-none focus:border-champagne"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adjustLineQty(
+                              item,
+                              activeVariant?.key ?? null,
+                              activeMods,
+                              1
+                            )
+                          }
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne bg-champagne text-base text-noir hover:bg-champagne-light"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </article>
             );
@@ -842,15 +1299,15 @@ export function TableOrderClient({
       </main>
 
       {/* Sticky Bottom Cart Bar */}
-      {cartSummary.count > 0 && (
+      {cartTotals.count > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-champagne/25 bg-noir/95 px-4 py-3.5 backdrop-blur-md">
           <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-[0.18em] text-ivory-dim">
-                {t("itemsCount", { count: cartSummary.count })}
+                {t("itemsCount", { count: cartTotals.count })}
               </p>
               <p className="font-serif text-2xl font-light text-champagne-light">
-                {cartSummary.total} {tMenu("currency")}
+                {cartTotals.totalGel} {tMenu("currency")}
               </p>
             </div>
 
@@ -896,81 +1353,116 @@ export function TableOrderClient({
 
             <form onSubmit={handlePlaceOrder} className="mt-6 space-y-5">
               <div className="divide-y divide-champagne/10 rounded-[6px] border border-champagne/20 bg-noir">
-                {cartLines.map(({ key, item, variant, variantKey, qty, lineTotal }) => {
-                  const name = pickLocalizedText(
-                    locale,
-                    item.nameKa,
-                    item.nameRu,
-                    item.nameEn
-                  );
-                  const draftVal = qtyDrafts[key];
-                  const inputDisplay =
-                    draftVal !== undefined ? draftVal : String(qty);
+                {cartLines.map(
+                  ({
+                    key,
+                    item,
+                    variant,
+                    variantKey,
+                    mods,
+                    modifierKeys,
+                    qty,
+                    lineTotal,
+                  }) => {
+                    const name = pickLocalizedText(
+                      locale,
+                      item.nameKa,
+                      item.nameRu,
+                      item.nameEn
+                    );
+                    const draftVal = qtyDrafts[key];
+                    const inputDisplay =
+                      draftVal !== undefined ? draftVal : String(qty);
 
-                  return (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-serif text-lg text-ivory">
-                          {name}
-                          {variant && (
-                            <span className="ml-2 font-sans text-xs text-champagne-light">
-                              ({pickVariantLabel(locale, variant)})
-                            </span>
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-serif text-lg text-ivory">
+                            {name}
+                            {variant && (
+                              <span className="ml-2 font-sans text-xs text-champagne-light">
+                                ({pickVariantLabel(locale, variant)})
+                              </span>
+                            )}
+                          </p>
+                          {mods.length > 0 && (
+                            <p className="text-xs text-emerald-200/80">
+                              + {mods.map((m) => pickVariantLabel(locale, m)).join(", ")}
+                            </p>
                           )}
-                        </p>
-                        <p className="text-xs text-champagne-light">
-                          {formatQuantityLabel(
-                            qty,
-                            item.pricingUnit,
-                            t("pieceShort")
-                          )}{" "}
-                          · {lineTotal.toFixed(2)} {tMenu("currency")}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => adjustLineQty(item, variantKey, -1)}
-                          className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
-                        >
-                          −
-                        </button>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={inputDisplay}
-                          onChange={(e) =>
-                            handleQtyDraftChange(key, e.target.value)
-                          }
-                          onBlur={() => commitQtyDraft(item, variantKey)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.currentTarget.blur();
+                          <p className="text-xs text-champagne-light">
+                            {formatQuantityLabel(
+                              qty,
+                              item.pricingUnit,
+                              t("pieceShort")
+                            )}{" "}
+                            · {lineTotal.toFixed(2)} {tMenu("currency")}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adjustLineQty(item, variantKey, modifierKeys, -1)
                             }
-                          }}
-                          className="h-8 w-12 rounded-[6px] border border-champagne/30 bg-noir-2 text-center text-sm text-champagne-light outline-none focus:border-champagne"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => adjustLineQty(item, variantKey, 1)}
-                          className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
-                        >
-                          +
-                        </button>
+                            className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
+                          >
+                            −
+                          </button>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={inputDisplay}
+                            onChange={(e) =>
+                              handleQtyDraftChange(key, e.target.value)
+                            }
+                            onBlur={() =>
+                              commitQtyDraft(item, variantKey, modifierKeys)
+                            }
+                            className="h-8 w-12 rounded-[6px] border border-champagne/30 bg-noir-2 text-center text-sm text-champagne-light outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adjustLineQty(item, variantKey, modifierKeys, 1)
+                            }
+                            className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  }
+                )}
               </div>
 
-              <div className="flex items-center justify-between text-base">
-                <span className="text-ivory-dim">{t("total")}</span>
-                <span className="font-serif text-2xl text-champagne-light">
-                  {cartSummary.total} {tMenu("currency")}
-                </span>
+              <div className="space-y-1.5 text-sm">
+                <div className="flex justify-between text-ivory-dim">
+                  <span>{t("subtotal")}</span>
+                  <span>
+                    {cartTotals.subtotalGel} {tMenu("currency")}
+                  </span>
+                </div>
+                {serviceChargePercent > 0 && (
+                  <div className="flex justify-between text-ivory-dim">
+                    <span>
+                      {t("serviceCharge", { percent: serviceChargePercent })}
+                    </span>
+                    <span>
+                      {cartTotals.serviceChargeGel} {tMenu("currency")}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-champagne/15 pt-2 text-base">
+                  <span className="text-ivory">{t("total")}</span>
+                  <span className="font-serif text-2xl text-champagne-light">
+                    {cartTotals.totalGel} {tMenu("currency")}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -982,7 +1474,7 @@ export function TableOrderClient({
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder={t("guestNamePlaceholder")}
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                 />
               </div>
 
@@ -995,7 +1487,7 @@ export function TableOrderClient({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder={t("notesPlaceholder")}
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                 />
               </div>
 

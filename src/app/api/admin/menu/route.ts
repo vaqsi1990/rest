@@ -4,9 +4,14 @@ import { MENU_CATEGORIES, type MenuCategory } from "@/db/schema";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
   getMinVariantPrice,
+  MENU_STATIONS,
+  normalizeModifiersInput,
   normalizeQuickCountsInput,
+  normalizeTimeHHMM,
   normalizeVariantsInput,
   PRICING_UNITS,
+  sanitizeDietaryTags,
+  type MenuStation,
   type PricingUnit,
 } from "@/lib/menu-helpers";
 import {
@@ -45,6 +50,26 @@ function asPricingUnit(val: unknown): PricingUnit | null {
   return null;
 }
 
+function asStation(val: unknown): MenuStation {
+  if (
+    typeof val === "string" &&
+    (MENU_STATIONS as readonly string[]).includes(val)
+  ) {
+    return val as MenuStation;
+  }
+  return "kitchen";
+}
+
+function sanitizeImageUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://")) {
+    return v.slice(0, 500);
+  }
+  return null;
+}
+
 export async function GET() {
   const denied = await requireAdminApi();
   if (denied) return denied;
@@ -79,8 +104,9 @@ export async function POST(request: Request) {
   const category = asCategory(body.category);
   const pricingUnit = asPricingUnit(body.pricingUnit);
   const variants = normalizeVariantsInput(body.variants);
+  const modifiers = normalizeModifiersInput(body.modifiers);
 
-  if (pricingUnit === null || variants === null) {
+  if (pricingUnit === null || variants === null || modifiers === null) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
@@ -103,7 +129,10 @@ export async function POST(request: Request) {
     maxQuantity < minQuantity ||
     maxQuantity > 500
   ) {
-    return NextResponse.json({ error: "invalid_quantity_bounds" }, { status: 400 });
+    return NextResponse.json(
+      { error: "invalid_quantity_bounds" },
+      { status: 400 }
+    );
   }
 
   const quickCounts = normalizeQuickCountsInput(
@@ -151,6 +180,12 @@ export async function POST(request: Request) {
       maxQuantity,
       quickCounts,
       variants,
+      imageUrl: sanitizeImageUrl(body.imageUrl),
+      station: asStation(body.station),
+      dietaryTags: sanitizeDietaryTags(body.dietaryTags),
+      modifiers,
+      availableFrom: normalizeTimeHHMM(body.availableFrom),
+      availableUntil: normalizeTimeHHMM(body.availableUntil),
       isFeatured: Boolean(body.isFeatured),
       isAvailable: body.isAvailable === undefined ? true : Boolean(body.isAvailable),
       allowPreorder:

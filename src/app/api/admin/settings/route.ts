@@ -5,6 +5,16 @@ import { getSettings, getStorageMode, updateSettings } from "@/lib/store";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function sanitizeOptionalUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return "";
+  const v = raw.trim();
+  if (!v) return "";
+  if (v.startsWith("https://") || v.startsWith("http://")) {
+    return v.slice(0, 500);
+  }
+  return null;
+}
+
 export async function GET() {
   const denied = await requireAdminApi();
   if (denied) return denied;
@@ -26,8 +36,21 @@ export async function PATCH(request: Request) {
 
   const patch: Record<string, unknown> = {};
 
+  if (body.restaurantName !== undefined) {
+    const val =
+      typeof body.restaurantName === "string"
+        ? body.restaurantName.trim()
+        : "";
+    if (!val) {
+      return NextResponse.json(
+        { error: "invalid_restaurantName" },
+        { status: 400 }
+      );
+    }
+    patch.restaurantName = val.slice(0, 120);
+  }
+
   for (const field of [
-    "restaurantName",
     "phone",
     "addressEn",
     "addressKa",
@@ -35,31 +58,48 @@ export async function PATCH(request: Request) {
     "hoursEn",
     "hoursKa",
     "hoursRu",
+    "wifiName",
+    "wifiPassword",
+    "telegramBotToken",
+    "telegramChatId",
   ] as const) {
     if (body[field] !== undefined) {
       const val = typeof body[field] === "string" ? body[field].trim() : "";
-      if (!val) {
-        return NextResponse.json(
-          { error: `invalid_${field}` },
-          { status: 400 }
-        );
-      }
-      patch[field] = val;
+      patch[field] = val.slice(0, 300);
     }
   }
 
   if (body.email !== undefined) {
     const val =
       typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (!EMAIL_RE.test(val) || val.length > 160) {
+    if (val && (!EMAIL_RE.test(val) || val.length > 160)) {
       return NextResponse.json({ error: "invalid_email" }, { status: 400 });
     }
     patch.email = val;
   }
 
+  for (const urlField of [
+    "publicBaseUrl",
+    "instagramUrl",
+    "googleMapsUrl",
+    "googleReviewUrl",
+  ] as const) {
+    if (body[urlField] !== undefined) {
+      const cleaned = sanitizeOptionalUrl(body[urlField]);
+      if (cleaned === null) {
+        return NextResponse.json(
+          { error: `invalid_${urlField}` },
+          { status: 400 }
+        );
+      }
+      patch[urlField] =
+        urlField === "publicBaseUrl" ? cleaned.replace(/\/+$/, "") : cleaned;
+    }
+  }
+
   if (body.maxPartySize !== undefined) {
     const n = Number(body.maxPartySize);
-    if (!Number.isInteger(n) || n < 1 || n > 50) {
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
       return NextResponse.json(
         { error: "invalid_max_party_size" },
         { status: 400 }
@@ -68,8 +108,55 @@ export async function PATCH(request: Request) {
     patch.maxPartySize = n;
   }
 
+  if (body.serviceChargePercent !== undefined) {
+    const n = Number(body.serviceChargePercent);
+    if (!Number.isInteger(n) || n < 0 || n > 30) {
+      return NextResponse.json(
+        { error: "invalid_service_charge" },
+        { status: 400 }
+      );
+    }
+    patch.serviceChargePercent = n;
+  }
+
+  if (body.openingHour !== undefined) {
+    const n = Number(body.openingHour);
+    if (!Number.isInteger(n) || n < 0 || n > 23) {
+      return NextResponse.json(
+        { error: "invalid_opening_hour" },
+        { status: 400 }
+      );
+    }
+    patch.openingHour = n;
+  }
+
+  if (body.closingHour !== undefined) {
+    const n = Number(body.closingHour);
+    if (!Number.isInteger(n) || n < 1 || n > 24) {
+      return NextResponse.json(
+        { error: "invalid_closing_hour" },
+        { status: 400 }
+      );
+    }
+    patch.closingHour = n;
+  }
+
+  if (body.totalSeats !== undefined) {
+    const n = Number(body.totalSeats);
+    if (!Number.isInteger(n) || n < 1 || n > 500) {
+      return NextResponse.json(
+        { error: "invalid_total_seats" },
+        { status: 400 }
+      );
+    }
+    patch.totalSeats = n;
+  }
+
   if (body.reservationsOpen !== undefined) {
     patch.reservationsOpen = Boolean(body.reservationsOpen);
+  }
+  if (body.takeawayEnabled !== undefined) {
+    patch.takeawayEnabled = Boolean(body.takeawayEnabled);
   }
 
   try {

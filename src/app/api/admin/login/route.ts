@@ -3,8 +3,18 @@ import {
   createAdminSessionCookie,
   verifyAdminPassword,
 } from "@/lib/admin-auth";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`admin-login:${ip}`, 8, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
+  }
+
   let body: { password?: unknown; staffName?: unknown };
   try {
     body = (await request.json()) as {
@@ -20,7 +30,7 @@ export async function POST(request: Request) {
   const staffName = rawName.length >= 2 ? rawName.slice(0, 80) : "Administrator";
   const password = typeof body.password === "string" ? body.password : "";
 
-  if (!password || !verifyAdminPassword(password)) {
+  if (!password || !(await verifyAdminPassword(password))) {
     return NextResponse.json({ error: "invalid_password" }, { status: 401 });
   }
 

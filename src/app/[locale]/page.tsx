@@ -10,7 +10,7 @@ import { Navbar } from "@/components/Navbar";
 import { Ornament } from "@/components/Ornament";
 import { Reveal } from "@/components/Reveal";
 import { routing } from "@/i18n/routing";
-import { loadMenuItems } from "@/lib/menu";
+import { loadMenuItems, loadPublishedReviews } from "@/lib/menu";
 
 const EXPERIENCE_IMAGES = [
   "/images/signature-khachapuri.webp",
@@ -22,12 +22,6 @@ type ExperienceCard = {
   title: string;
   description: string;
   detail: string;
-};
-
-type TestimonialItem = {
-  quote: string;
-  author: string;
-  role: string;
 };
 
 export default async function HomePage({
@@ -42,27 +36,28 @@ export default async function HomePage({
 
   setRequestLocale(locale);
 
-  const [tMarquee, tStory, tExp, tTestimonials, { items }] = await Promise.all([
-    getTranslations("Marquee"),
-    getTranslations("Story"),
-    getTranslations("Experiences"),
-    getTranslations("Testimonials"),
-    loadMenuItems(),
-  ]);
+  const [tMarquee, tStory, tExp, tTestimonials, { items }, publishedReviews] =
+    await Promise.all([
+      getTranslations("Marquee"),
+      getTranslations("Story"),
+      getTranslations("Experiences"),
+      getTranslations("Testimonials"),
+      loadMenuItems(),
+      loadPublishedReviews(),
+    ]);
 
   const marqueeItems = tMarquee.raw("items") as string[];
   const experienceCards = tExp.raw("cards") as ExperienceCard[];
-  const testimonials = tTestimonials.raw("items") as TestimonialItem[];
 
   return (
     <div className="min-h-screen bg-noir text-ivory">
       <Navbar />
 
       <main>
-        {/* 1. Full-screen Laurent hero slider */}
+        {/* 1. Full-screen hero slider */}
         <HeroSpotlight />
 
-        {/* 2. Static accolade strip */}
+        {/* 2. Static feature strip */}
         <div className="border-y border-champagne/15 bg-noir py-8">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-4">
             {marqueeItems.map((item, idx) => (
@@ -81,7 +76,7 @@ export default async function HomePage({
           </div>
         </div>
 
-        {/* 3. Story & Philosophy */}
+        {/* 3. About */}
         <section id="story" className="bg-noir py-28 sm:py-36">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="grid items-center gap-16 lg:grid-cols-12">
@@ -111,13 +106,16 @@ export default async function HomePage({
                 <h2 className="mt-5 font-serif text-4xl font-light leading-[1.18] text-ivory sm:text-5xl lg:text-[3.5rem]">
                   {tStory("title")}
                 </h2>
-                <div className="mt-8 h-px w-16 bg-champagne/50" aria-hidden="true" />
+                <div
+                  className="mt-8 h-px w-16 bg-champagne/50"
+                  aria-hidden="true"
+                />
               </Reveal>
             </div>
           </div>
         </section>
 
-        {/* 4. Signature Experiences — editorial rows */}
+        {/* 4. Spaces */}
         <section
           id="experiences"
           className="border-t border-champagne/10 bg-noir-2 py-28 sm:py-36"
@@ -184,48 +182,53 @@ export default async function HomePage({
           </div>
         </section>
 
-        {/* 5. Laurent 2-column Menu preview linking to /menu */}
+        {/* 5. Live 2-column Menu preview */}
         <MenuSection items={items} />
 
-        {/* 6. Guest & Press Acclaim */}
-        <section
-          id="reviews"
-          className="border-t border-champagne/10 bg-noir-2 py-28 sm:py-36"
-        >
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <Reveal>
-              <div className="mx-auto max-w-2xl text-center">
-                <p className="eyebrow">{tTestimonials("eyebrow")}</p>
-                <h2 className="mt-5 font-serif text-4xl font-light leading-[1.1] text-ivory sm:text-6xl">
-                  {tTestimonials("title")}
-                </h2>
-                <Ornament className="mt-8" />
-              </div>
-            </Reveal>
+        {/* 6. Verified Guest Feedback — ONLY shown when real reviews are approved in Admin */}
+        {publishedReviews.length > 0 && (
+          <section
+            id="reviews"
+            className="border-t border-champagne/10 bg-noir-2 py-28 sm:py-36"
+          >
+            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+              <Reveal>
+                <div className="mx-auto max-w-2xl text-center">
+                  <p className="eyebrow">{tTestimonials("eyebrow")}</p>
+                  <h2 className="mt-5 font-serif text-4xl font-light leading-[1.1] text-ivory sm:text-6xl">
+                    {tTestimonials("title")}
+                  </h2>
+                  <Ornament className="mt-8" />
+                </div>
+              </Reveal>
 
-            <div className="mt-20 grid gap-16 lg:grid-cols-3 lg:gap-0 lg:divide-x lg:divide-champagne/15">
-              {testimonials.map((item, idx) => (
-                <Reveal key={item.author} delay={idx * 90}>
-                  <div className="text-center lg:px-10">
-                    <p className="font-serif text-xl font-light italic leading-relaxed text-ivory/95 sm:text-2xl">
-                      “{item.quote}”
-                    </p>
-                    <div
-                      className="mx-auto mt-8 h-px w-8 bg-champagne/50"
-                      aria-hidden="true"
-                    />
-                    <p className="mt-6 text-[13px] uppercase tracking-[0.22em] text-champagne-light">
-                      {item.author}
-                    </p>
-                    <p className="mt-1.5 text-sm font-light text-ivory-dim">
-                      {item.role}
-                    </p>
-                  </div>
-                </Reveal>
-              ))}
+              <div className="mt-20 grid gap-12 md:grid-cols-2 lg:grid-cols-3">
+                {publishedReviews.map((review, idx) => (
+                  <Reveal key={review.id} delay={idx * 70}>
+                    <div className="rounded-[6px] border border-champagne/20 bg-noir p-8 text-center">
+                      <p className="text-lg tracking-[0.2em] text-champagne">
+                        {"★".repeat(review.rating)}
+                        {"☆".repeat(Math.max(0, 5 - review.rating))}
+                      </p>
+                      {review.comment && (
+                        <p className="mt-5 font-serif text-xl font-light italic leading-relaxed text-ivory/95">
+                          “{review.comment}”
+                        </p>
+                      )}
+                      <div
+                        className="mx-auto mt-6 h-px w-8 bg-champagne/50"
+                        aria-hidden="true"
+                      />
+                      <p className="mt-4 text-xs uppercase tracking-[0.22em] text-champagne-light">
+                        {review.guestName || `Table ${review.tableCode}`}
+                      </p>
+                    </div>
+                  </Reveal>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </main>
 
       <Footer locale={locale} currentPath="/" />

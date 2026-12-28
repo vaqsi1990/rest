@@ -9,7 +9,8 @@ import { useReservationModal } from "./ReservationModalProvider";
 export function Navbar() {
   const t = useTranslations("Nav");
   const pathname = usePathname();
-  const { open } = useReservationModal();
+  const { open, settings } = useReservationModal();
+  const brandName = settings.restaurantName || "Restaurant";
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -72,7 +73,7 @@ export function Navbar() {
             className="flex flex-col items-center gap-2 text-center text-ivory"
           >
             <span className="font-serif text-lg font-light uppercase tracking-[0.22em] xl:text-2xl xl:tracking-[0.3em]">
-              {t("brand")}
+              {brandName}
             </span>
             <span className="h-1 w-1 rotate-45 bg-champagne" aria-hidden="true" />
           </Link>
@@ -93,7 +94,7 @@ export function Navbar() {
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:hidden">
           <Link href="/" className="flex flex-col items-start gap-1.5 text-ivory">
             <span className="font-serif text-[15px] font-light uppercase tracking-[0.18em] sm:text-xl sm:tracking-[0.26em]">
-              {t("brand")}
+              {brandName}
             </span>
           </Link>
 

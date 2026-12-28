@@ -1,11 +1,20 @@
 import { NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
-import { cartLineKey } from "@/lib/menu-helpers";
 import {
+  escapeHtml,
+  sendBookingEmail,
+  sendTelegramAlert,
+} from "@/lib/notifications";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import {
+  parseRequestedLines,
+  resolveOrderLines,
+} from "@/lib/resolve-order-items";
+import {
+  countBookedGuestsNearSlot,
   createReservation,
-  getSettings,
+  getRawSettings,
   listMenuItems,
-  type ReservationItemInput,
 } from "@/lib/store";
 
 type ReservationPayload = {
@@ -19,54 +28,18 @@ type ReservationPayload = {
   items?: unknown;
 };
 
-type ParsedRequestedItem = {
-  menuItemId: number;
-  variantKey: string | null;
-  quantity: number;
-};
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function parseRequestedItems(raw: unknown): ParsedRequestedItem[] | null {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw) || raw.length > 50) return null;
-
-  const merged = new Map<string, ParsedRequestedItem>();
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object") return null;
-    const obj = entry as {
-      menuItemId?: unknown;
-      variantKey?: unknown;
-      quantity?: unknown;
-    };
-    const menuItemId = Number(obj.menuItemId);
-    const quantity = Number(obj.quantity);
-    const variantKey =
-      typeof obj.variantKey === "string" && obj.variantKey.trim().length > 0
-        ? obj.variantKey.trim().slice(0, 64)
-        : null;
-    if (
-      !Number.isInteger(menuItemId) ||
-      menuItemId <= 0 ||
-      !Number.isInteger(quantity) ||
-      quantity < 1 ||
-      quantity > 500
-    ) {
-      return null;
-    }
-    const key = cartLineKey(menuItemId, variantKey);
-    const prev = merged.get(key);
-    merged.set(key, {
-      menuItemId,
-      variantKey,
-      quantity: Math.min(500, (prev?.quantity ?? 0) + quantity),
-    });
+export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`reservation:${ip}`, 5, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
   }
 
-  return Array.from(merged.values());
-}
-
-export async function POST(request: Request) {
   let body: ReservationPayload;
   try {
     body = (await request.json()) as ReservationPayload;
@@ -74,7 +47,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
-  const settings = await getSettings();
+  const settings = await getRawSettings();
   if (!settings.reservationsOpen) {
     return NextResponse.json(
       { error: "reservations_closed" },
@@ -101,12 +74,12 @@ export async function POST(request: Request) {
     ? rawLocale
     : routing.defaultLocale;
 
-  const requestedItems = parseRequestedItems(body.items);
+  const requestedItems = parseRequestedLines(body.items, true);
   if (requestedItems === null) {
     return NextResponse.json({ error: "invalid_menu_items" }, { status: 400 });
   }
 
-  const maxGuests = Math.min(50, Math.max(1, settings.maxPartySize));
+  const maxGuests = Math.min(100, Math.max(1, settings.maxPartySize));
 
   if (
     guestName.length < 2 ||
@@ -125,84 +98,46 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const resolvedItems: ReservationItemInput[] = [];
+  const parsedDate = new Date(reservationDate);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return NextResponse.json({ error: "validation_error" }, { status: 400 });
+  }
+  if (parsedDate.getTime() < Date.now() - 5 * 60 * 1000) {
+    return NextResponse.json({ error: "past_date" }, { status: 400 });
+  }
+
+  const hour = parsedDate.getHours();
+  if (
+    settings.openingHour < settings.closingHour &&
+    (hour < settings.openingHour || hour >= settings.closingHour)
+  ) {
+    return NextResponse.json(
+      {
+        error: "outside_hours",
+        openingHour: settings.openingHour,
+        closingHour: settings.closingHour,
+      },
+      { status: 400 }
+    );
+  }
+
+  const bookedNearby = await countBookedGuestsNearSlot(reservationDate, 2);
+  if (bookedNearby + guests > settings.totalSeats) {
+    return NextResponse.json({ error: "slot_full" }, { status: 409 });
+  }
+
+  let resolvedItems: ReturnType<typeof resolveOrderLines>;
   if (requestedItems.length > 0) {
-    try {
-      const { items: allowedItems } = await listMenuItems({
-        onlyAvailable: true,
-        onlyPreorder: true,
-      });
-      const byId = new Map(allowedItems.map((item) => [item.id, item]));
-
-      for (const req of requestedItems) {
-        const match = byId.get(req.menuItemId);
-        if (!match) {
-          return NextResponse.json(
-            { error: "invalid_menu_items" },
-            { status: 400 }
-          );
-        }
-        if (
-          req.quantity < match.minQuantity ||
-          req.quantity > match.maxQuantity
-        ) {
-          return NextResponse.json(
-            {
-              error: "invalid_quantity",
-              minQuantity: match.minQuantity,
-              maxQuantity: match.maxQuantity,
-            },
-            { status: 400 }
-          );
-        }
-
-        let unitPriceGel = match.priceGel;
-        let variantKey: string | null = null;
-        let variantLabelEn: string | null = null;
-        let variantLabelKa: string | null = null;
-        let variantLabelRu: string | null = null;
-
-        if (match.variants.length > 0) {
-          const chosen = req.variantKey
-            ? match.variants.find((v) => v.key === req.variantKey)
-            : match.variants[0];
-          if (!chosen) {
-            return NextResponse.json(
-              { error: "invalid_variant" },
-              { status: 400 }
-            );
-          }
-          unitPriceGel = chosen.priceGel;
-          variantKey = chosen.key;
-          variantLabelEn = chosen.labelEn;
-          variantLabelKa = chosen.labelKa;
-          variantLabelRu = chosen.labelRu;
-        } else if (req.variantKey) {
-          return NextResponse.json(
-            { error: "invalid_variant" },
-            { status: 400 }
-          );
-        }
-
-        resolvedItems.push({
-          menuItemId: match.id,
-          slug: match.slug,
-          itemNameEn: match.nameEn,
-          itemNameKa: match.nameKa,
-          itemNameRu: match.nameRu,
-          variantKey,
-          variantLabelEn,
-          variantLabelKa,
-          variantLabelRu,
-          pricingUnit: match.pricingUnit,
-          unitPriceGel,
-          quantity: req.quantity,
-        });
-      }
-    } catch (error) {
-      console.error("Failed to validate menu items:", error);
-      return NextResponse.json({ error: "database_error" }, { status: 500 });
+    const { items: allowedItems } = await listMenuItems({
+      onlyAvailable: true,
+      onlyPreorder: true,
+    });
+    resolvedItems = resolveOrderLines(requestedItems, allowedItems, false);
+    if (!resolvedItems.ok) {
+      return NextResponse.json(resolvedItems, { status: 400 });
     }
+  } else {
+    resolvedItems = { ok: true, lines: [] };
   }
 
   try {
@@ -215,7 +150,19 @@ export async function POST(request: Request) {
       notes,
       locale,
       status: "pending",
-      items: resolvedItems,
+      items: resolvedItems.lines,
+    });
+
+    void sendTelegramAlert(
+      `📅 <b>New Reservation Request</b>\nGuest: <b>${escapeHtml(guestName)}</b> (${guests} guests)\nWhen: ${escapeHtml(reservationDate)}\nPhone: ${escapeHtml(phone)}${notes ? `\nNotes: <i>${escapeHtml(notes)}</i>` : ""}${
+        created.items.length > 0 ? `\nPre-order: <b>${created.totalGel} ₾</b>` : ""
+      }`
+    );
+
+    void sendBookingEmail({
+      to: email,
+      subject: `${settings.restaurantName} — Reservation Request Received`,
+      html: `<p>Dear ${escapeHtml(guestName)},</p><p>Thank you for your reservation request for <strong>${guests} guest(s)</strong> on <strong>${escapeHtml(reservationDate)}</strong>.</p><p>Our team will confirm your table shortly.</p><p>— ${escapeHtml(settings.restaurantName)}</p>`,
     });
 
     return NextResponse.json({ ok: true, reservation: created }, { status: 201 });

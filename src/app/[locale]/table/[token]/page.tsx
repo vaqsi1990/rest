@@ -6,7 +6,11 @@ import { Suspense } from "react";
 import { TableOrderClient } from "@/components/TableOrderClient";
 import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
-import { getSettings, getTableByToken, listMenuItems } from "@/lib/store";
+import {
+  getPublicSettingsDirect,
+  getTableByToken,
+  listMenuItems,
+} from "@/lib/store";
 
 function TableOrderLoading() {
   return (
@@ -39,7 +43,7 @@ async function TableOrderGate({
     getTranslations("TableOrder"),
     getTableByToken(token),
     listMenuItems({ onlyAvailable: true }),
-    getSettings(),
+    getPublicSettingsDirect(),
   ]);
 
   if (!table || !table.isActive) {
@@ -64,11 +68,16 @@ async function TableOrderGate({
   return (
     <TableOrderClient
       restaurantName={settings.restaurantName}
+      serviceChargePercent={settings.serviceChargePercent}
+      googleReviewUrl={settings.googleReviewUrl}
+      wifiName={settings.wifiName}
+      wifiPassword={settings.wifiPassword}
       table={{
         code: table.code,
         name: table.name,
         seats: table.seats,
         qrToken: table.qrToken,
+        pinRequired: Boolean(table.tablePin),
       }}
       items={items.map((item) => ({
         id: item.id,
@@ -80,6 +89,12 @@ async function TableOrderGate({
         maxQuantity: item.maxQuantity,
         quickCounts: item.quickCounts,
         variants: item.variants,
+        imageUrl: item.imageUrl,
+        station: item.station,
+        dietaryTags: item.dietaryTags,
+        modifiers: item.modifiers,
+        availableFrom: item.availableFrom,
+        availableUntil: item.availableUntil,
         isFeatured: item.isFeatured,
         nameKa: item.nameKa,
         nameRu: item.nameRu,

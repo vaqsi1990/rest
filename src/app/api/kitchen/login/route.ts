@@ -3,8 +3,18 @@ import {
   createKitchenSessionCookie,
   verifyKitchenPassword,
 } from "@/lib/admin-auth";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`kitchen-login:${ip}`, 8, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
+  }
+
   let body: { password?: unknown; staffName?: unknown };
   try {
     body = (await request.json()) as {
@@ -27,7 +37,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!password || !verifyKitchenPassword(password)) {
+  if (!password || !(await verifyKitchenPassword(password))) {
     return NextResponse.json({ error: "invalid_password" }, { status: 401 });
   }
 

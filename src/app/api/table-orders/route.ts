@@ -1,66 +1,35 @@
 import { NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
-import { cartLineKey } from "@/lib/menu-helpers";
+import { formatQuantityLabel } from "@/lib/menu-helpers";
+import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { parseRequestedLines, resolveOrderLines } from "@/lib/resolve-order-items";
 import {
   createTableOrder,
+  getRawSettings,
   getTableByToken,
   listMenuItems,
-  type TableOrderItemInput,
 } from "@/lib/store";
 
 type OrderPayload = {
   qrToken?: unknown;
+  pin?: unknown;
   guestName?: unknown;
   notes?: unknown;
   locale?: unknown;
   items?: unknown;
 };
 
-type ParsedRequestedItem = {
-  menuItemId: number;
-  variantKey: string | null;
-  quantity: number;
-};
-
-function parseItems(raw: unknown): ParsedRequestedItem[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 60) return null;
-
-  const merged = new Map<string, ParsedRequestedItem>();
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object") return null;
-    const obj = entry as {
-      menuItemId?: unknown;
-      variantKey?: unknown;
-      quantity?: unknown;
-    };
-    const menuItemId = Number(obj.menuItemId);
-    const quantity = Number(obj.quantity);
-    const variantKey =
-      typeof obj.variantKey === "string" && obj.variantKey.trim().length > 0
-        ? obj.variantKey.trim().slice(0, 64)
-        : null;
-    if (
-      !Number.isInteger(menuItemId) ||
-      menuItemId <= 0 ||
-      !Number.isInteger(quantity) ||
-      quantity < 1 ||
-      quantity > 500
-    ) {
-      return null;
-    }
-    const key = cartLineKey(menuItemId, variantKey);
-    const prev = merged.get(key);
-    merged.set(key, {
-      menuItemId,
-      variantKey,
-      quantity: Math.min(500, (prev?.quantity ?? 0) + quantity),
-    });
+export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  const rl = checkRateLimit(`table-order:${ip}`, 10, 10 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
   }
 
-  return Array.from(merged.values());
-}
-
-export async function POST(request: Request) {
   let body: OrderPayload;
   try {
     body = (await request.json()) as OrderPayload;
@@ -81,7 +50,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "table_inactive" }, { status: 403 });
   }
 
-  const requestedItems = parseItems(body.items);
+  if (table.tablePin) {
+    const providedPin = typeof body.pin === "string" ? body.pin.trim() : "";
+    if (providedPin !== table.tablePin) {
+      return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
+    }
+  }
+
+  const requestedItems = parseRequestedLines(body.items, false);
   if (!requestedItems) {
     return NextResponse.json({ error: "invalid_items" }, { status: 400 });
   }
@@ -100,89 +76,46 @@ export async function POST(request: Request) {
     : routing.defaultLocale;
 
   try {
-    const { items: availableMenu } = await listMenuItems({
-      onlyAvailable: true,
-    });
-    const byId = new Map(availableMenu.map((m) => [m.id, m]));
+    const [{ items: availableMenu }, settings] = await Promise.all([
+      listMenuItems({ onlyAvailable: true }),
+      getRawSettings(),
+    ]);
 
-    const resolvedItems: TableOrderItemInput[] = [];
-    for (const req of requestedItems) {
-      const match = byId.get(req.menuItemId);
-      if (!match) {
-        return NextResponse.json(
-          { error: "menu_item_unavailable" },
-          { status: 400 }
-        );
-      }
-
-      if (
-        req.quantity < match.minQuantity ||
-        req.quantity > match.maxQuantity
-      ) {
-        return NextResponse.json(
-          {
-            error: "invalid_quantity",
-            minQuantity: match.minQuantity,
-            maxQuantity: match.maxQuantity,
-            itemName: match.nameEn,
-          },
-          { status: 400 }
-        );
-      }
-
-      let unitPriceGel = match.priceGel;
-      let variantKey: string | null = null;
-      let variantLabelEn: string | null = null;
-      let variantLabelKa: string | null = null;
-      let variantLabelRu: string | null = null;
-
-      if (match.variants.length > 0) {
-        const chosen = req.variantKey
-          ? match.variants.find((v) => v.key === req.variantKey)
-          : match.variants[0];
-        if (!chosen) {
-          return NextResponse.json(
-            { error: "invalid_variant" },
-            { status: 400 }
-          );
-        }
-        unitPriceGel = chosen.priceGel;
-        variantKey = chosen.key;
-        variantLabelEn = chosen.labelEn;
-        variantLabelKa = chosen.labelKa;
-        variantLabelRu = chosen.labelRu;
-      } else if (req.variantKey) {
-        return NextResponse.json(
-          { error: "invalid_variant" },
-          { status: 400 }
-        );
-      }
-
-      resolvedItems.push({
-        menuItemId: match.id,
-        slug: match.slug,
-        itemNameEn: match.nameEn,
-        itemNameKa: match.nameKa,
-        itemNameRu: match.nameRu,
-        variantKey,
-        variantLabelEn,
-        variantLabelKa,
-        variantLabelRu,
-        pricingUnit: match.pricingUnit,
-        unitPriceGel,
-        quantity: req.quantity,
-      });
+    const resolved = resolveOrderLines(requestedItems, availableMenu, true);
+    if (!resolved.ok) {
+      return NextResponse.json(resolved, { status: 400 });
     }
 
     const order = await createTableOrder({
+      orderType: "DINE_IN",
       tableId: table.id,
       tableCode: table.code,
       tableName: table.name,
       guestName,
       notes,
       locale,
-      items: resolvedItems,
+      serviceChargePercent: settings.serviceChargePercent,
+      items: resolved.lines,
     });
+
+    // Fire-and-forget Telegram alert
+    const linesText = order.items
+      .map((it) => {
+        const qty = formatQuantityLabel(it.quantity, it.pricingUnit, "pcs");
+        const v = it.variantLabelEn ? ` (${escapeHtml(it.variantLabelEn)})` : "";
+        const m =
+          it.selectedModifiers.length > 0
+            ? ` [${it.selectedModifiers.map((x) => escapeHtml(x.labelEn)).join(", ")}]`
+            : "";
+        return `• ${qty} ${escapeHtml(it.itemNameEn)}${v}${m}`;
+      })
+      .join("\n");
+
+    void sendTelegramAlert(
+      `🛎 <b>New QR Order · Table ${escapeHtml(order.tableCode)}</b>\nOrder: <code>${escapeHtml(order.orderNumber)}</code>\n${linesText}${
+        order.notes ? `\nNote: <i>${escapeHtml(order.notes)}</i>` : ""
+      }\nTotal: <b>${order.totalGel} ₾</b>${order.serviceChargePercent > 0 ? ` (incl. ${order.serviceChargePercent}% service)` : ""}`
+    );
 
     return NextResponse.json({ ok: true, order }, { status: 201 });
   } catch (error) {

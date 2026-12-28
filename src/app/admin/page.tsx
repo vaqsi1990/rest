@@ -5,8 +5,10 @@ import { AdminLogin } from "@/components/admin/AdminLogin";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import {
   getSettings,
+  listGuestReviews,
   listMenuItems,
   listReservations,
+  listServiceRequests,
   listTableOrders,
   listTables,
 } from "@/lib/store";
@@ -31,14 +33,23 @@ async function AdminGate() {
     return <AdminLogin />;
   }
 
-  const [{ items: menuItems }, reservations, tables, orders, settings] =
-    await Promise.all([
-      listMenuItems(),
-      listReservations(),
-      listTables(),
-      listTableOrders(),
-      getSettings(),
-    ]);
+  const [
+    { items: menuItems },
+    reservations,
+    tables,
+    orders,
+    serviceRequests,
+    reviews,
+    settings,
+  ] = await Promise.all([
+    listMenuItems(),
+    listReservations(),
+    listTables(),
+    listTableOrders(),
+    listServiceRequests(),
+    listGuestReviews(false),
+    getSettings(),
+  ]);
 
   return (
     <AdminDashboard
@@ -47,6 +58,8 @@ async function AdminGate() {
         reservations,
         tables,
         orders,
+        serviceRequests,
+        reviews,
         settings,
       }}
     />

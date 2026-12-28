@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  DIETARY_TAGS,
   formatMenuItemPriceRange,
   formatPrice,
   formatQuantityLabel,
   getMinVariantPrice,
+  type DietaryTag,
+  type MenuStation,
   type PricingUnit,
 } from "@/lib/menu-helpers";
 import {
@@ -16,12 +19,18 @@ import {
   ORDER_STATUSES,
 } from "@/lib/order-workflow";
 import type {
+  GuestReviewRecord,
   MenuItemRecord,
   ReservationRecord,
   RestaurantSettingsRecord,
+  ServiceRequestRecord,
   TableOrderRecord,
   TableRecord,
 } from "@/lib/store";
+import { AdminAnalytics } from "./AdminAnalytics";
+import { PasswordManager } from "./PasswordManager";
+import { ReviewsManager } from "./ReviewsManager";
+import { ServiceRequestsBar } from "./ServiceRequestsBar";
 import { TablesManager } from "./TablesManager";
 
 type TabKey =
@@ -30,6 +39,7 @@ type TabKey =
   | "tables"
   | "reservations"
   | "menu"
+  | "reviews"
   | "settings";
 
 type InitialData = {
@@ -37,6 +47,8 @@ type InitialData = {
   reservations: ReservationRecord[];
   tables: TableRecord[];
   orders: TableOrderRecord[];
+  serviceRequests: ServiceRequestRecord[];
+  reviews: GuestReviewRecord[];
   settings: RestaurantSettingsRecord;
 };
 
@@ -76,6 +88,14 @@ type VariantDraft = {
   priceGel: string;
 };
 
+type ModifierDraft = {
+  key: string;
+  labelEn: string;
+  labelKa: string;
+  labelRu: string;
+  priceDeltaGel: string;
+};
+
 type DishDraft = {
   id?: number;
   slug: string;
@@ -86,6 +106,12 @@ type DishDraft = {
   maxQuantity: string;
   quickCountsText: string;
   variants: VariantDraft[];
+  imageUrl: string;
+  station: MenuStation;
+  dietaryTags: DietaryTag[];
+  modifiers: ModifierDraft[];
+  availableFrom: string;
+  availableUntil: string;
   sortOrder: string;
   isFeatured: boolean;
   isAvailable: boolean;
@@ -108,6 +134,12 @@ function emptyDishDraft(nextSortOrder: number): DishDraft {
     maxQuantity: "50",
     quickCountsText: "",
     variants: [],
+    imageUrl: "",
+    station: "kitchen",
+    dietaryTags: [],
+    modifiers: [],
+    availableFrom: "",
+    availableUntil: "",
     sortOrder: String(nextSortOrder),
     isFeatured: false,
     isAvailable: true,
@@ -138,6 +170,18 @@ function dishToDraft(item: MenuItemRecord): DishDraft {
       labelRu: v.labelRu,
       priceGel: v.priceGel,
     })),
+    imageUrl: item.imageUrl ?? "",
+    station: item.station ?? "kitchen",
+    dietaryTags: item.dietaryTags ?? [],
+    modifiers: (item.modifiers ?? []).map((m) => ({
+      key: m.key,
+      labelEn: m.labelEn,
+      labelKa: m.labelKa,
+      labelRu: m.labelRu,
+      priceDeltaGel: m.priceDeltaGel,
+    })),
+    availableFrom: item.availableFrom ?? "",
+    availableUntil: item.availableUntil ?? "",
     sortOrder: String(item.sortOrder),
     isFeatured: item.isFeatured,
     isAvailable: item.isAvailable,
@@ -181,9 +225,17 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   );
   const [tables, setTables] = useState<TableRecord[]>(initialData.tables);
   const [orders, setOrders] = useState<TableOrderRecord[]>(initialData.orders);
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequestRecord[]>(
+    initialData.serviceRequests
+  );
+  const [reviews, setReviews] = useState<GuestReviewRecord[]>(
+    initialData.reviews
+  );
   const [settings, setSettings] = useState<RestaurantSettingsRecord>(
     initialData.settings
   );
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
@@ -249,6 +301,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       setReservations(data.reservations);
       setTables(data.tables);
       setOrders(data.orders);
+      setServiceRequests(data.serviceRequests ?? []);
+      setReviews(data.reviews ?? []);
       setSettings(data.settings);
       if (!silent) showToast("success", "Data refreshed.");
     } catch {
@@ -264,28 +318,86 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     return () => window.clearInterval(tick);
   }, []);
 
-  // Real-time SSE updates across Admin Overview & Orders (+ 15s safety poll)
+  // Real-time SSE updates across Admin (+ 5s fallback poll for serverless)
   useEffect(() => {
-    const syncOrders = () => {
+    const syncLive = () => {
       fetch("/api/admin/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { orders?: TableOrderRecord[] } | null) => {
           if (d?.orders) setOrders(d.orders);
         })
         .catch(() => {});
+      fetch("/api/admin/service-requests", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { serviceRequests?: ServiceRequestRecord[] } | null) => {
+          if (d?.serviceRequests) setServiceRequests(d.serviceRequests);
+        })
+        .catch(() => {});
     };
 
     const es = new EventSource("/api/orders/stream");
     es.addEventListener("connected", () => setSseConnected(true));
-    es.addEventListener("order", syncOrders);
+    es.addEventListener("order", syncLive);
     es.onerror = () => setSseConnected(false);
 
-    const fallback = window.setInterval(syncOrders, 15000);
+    const fallback = window.setInterval(syncLive, 5000);
     return () => {
       es.close();
       window.clearInterval(fallback);
     };
   }, []);
+
+  async function resolveRequest(id: number) {
+    const res = await fetch(`/api/admin/service-requests/${id}`, {
+      method: "PATCH",
+    });
+    if (res.ok) {
+      setServiceRequests((prev) =>
+        prev.map((r) =>
+          r.id === id ? { ...r, status: "RESOLVED" as const } : r
+        )
+      );
+      showToast("success", "Table alert resolved.");
+    }
+  }
+
+  async function markOrderAsPaid(
+    order: TableOrderRecord,
+    method: "cash" | "card"
+  ) {
+    const res = await fetch(`/api/admin/orders/${order.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paymentStatus: "PAID", paymentMethod: method }),
+    });
+    if (!res.ok) {
+      showToast("error", "Could not mark order as paid.");
+      return;
+    }
+    const d = (await res.json()) as { order: TableOrderRecord };
+    setOrders((prev) => prev.map((o) => (o.id === order.id ? d.order : o)));
+    showToast(
+      "success",
+      `Order ${order.orderNumber} marked PAID (${method.toUpperCase()}).`
+    );
+  }
+
+  function printGuestBill(order: TableOrderRecord) {
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const rows = order.items
+      .map(
+        (it) =>
+          `<tr><td>${esc(formatQuantityLabel(it.quantity, it.pricingUnit, "pcs"))} ${esc(it.itemNameEn)}${it.variantLabelEn ? ` (${esc(it.variantLabelEn)})` : ""}${it.selectedModifiers?.length ? `<br><small>+ ${it.selectedModifiers.map((m) => esc(m.labelEn)).join(", ")}</small>` : ""}</td><td style="text-align:right">${(Number(it.unitPriceGel) * it.quantity).toFixed(2)} ₾</td></tr>`
+      )
+      .join("");
+    const win = window.open("", "_blank", "width=380,height=650");
+    if (!win) return;
+    win.document.write(
+      `<!doctype html><html><head><title>Bill ${esc(order.orderNumber)}</title><style>body{font-family:monospace;width:72mm;margin:0 auto;padding:12px;color:#000}h1{font-size:18px;text-align:center;margin:0}table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}td{padding:4px 0;vertical-align:top}.tot{border-top:1px dashed #000;padding-top:6px;font-size:14px}</style></head><body><h1>${esc(settings.restaurantName)}</h1><p style="text-align:center;font-size:12px">${esc(order.orderType === "TAKEAWAY" ? "TAKEAWAY" : `Table ${order.tableCode}`)} · ${esc(order.orderNumber)}</p><table>${rows}</table><div class="tot"><div>Subtotal: ${order.subtotalGel} ₾</div>${order.serviceChargePercent > 0 ? `<div>Service (${order.serviceChargePercent}%): ${order.serviceChargeGel} ₾</div>` : ""}<div><b>TOTAL: ${order.totalGel} ₾</b></div></div><script>window.onload=function(){window.print();}</script></body></html>`
+    );
+    win.document.close();
+  }
 
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST" });
@@ -631,6 +743,21 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         ? Number(getMinVariantPrice(cleanedVariants, dishDraft.priceGel))
         : Number(dishDraft.priceGel);
 
+    const cleanedModifiers = dishDraft.modifiers
+      .filter(
+        (m) =>
+          m.labelEn.trim() ||
+          m.labelKa.trim() ||
+          m.labelRu.trim()
+      )
+      .map((m) => ({
+        key: m.key,
+        labelEn: m.labelEn.trim(),
+        labelKa: m.labelKa.trim() || m.labelEn.trim(),
+        labelRu: m.labelRu.trim() || m.labelEn.trim(),
+        priceDeltaGel: m.priceDeltaGel.trim() || "0",
+      }));
+
     try {
       const res = await fetch(url, {
         method,
@@ -644,6 +771,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           maxQuantity,
           quickCounts,
           variants: cleanedVariants,
+          imageUrl: dishDraft.imageUrl.trim() || null,
+          station: dishDraft.station,
+          dietaryTags: dishDraft.dietaryTags,
+          modifiers: cleanedModifiers,
+          availableFrom: dishDraft.availableFrom.trim() || null,
+          availableUntil: dishDraft.availableUntil.trim() || null,
           sortOrder: Number(dishDraft.sortOrder) || 0,
           isFeatured: dishDraft.isFeatured,
           isAvailable: dishDraft.isAvailable,
@@ -727,6 +860,19 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           hoursRu: settings.hoursRu,
           maxPartySize: Number(settings.maxPartySize),
           reservationsOpen: settings.reservationsOpen,
+          publicBaseUrl: settings.publicBaseUrl,
+          serviceChargePercent: Number(settings.serviceChargePercent),
+          openingHour: Number(settings.openingHour),
+          closingHour: Number(settings.closingHour),
+          totalSeats: Number(settings.totalSeats),
+          takeawayEnabled: settings.takeawayEnabled,
+          wifiName: settings.wifiName,
+          wifiPassword: settings.wifiPassword,
+          instagramUrl: settings.instagramUrl,
+          googleMapsUrl: settings.googleMapsUrl,
+          googleReviewUrl: settings.googleReviewUrl,
+          telegramBotToken: settings.telegramBotToken,
+          telegramChatId: settings.telegramChatId,
         }),
       });
       if (res.status === 401) {
@@ -749,6 +895,47 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     }
   }
 
+  async function handleUploadPhoto(file: File) {
+    if (!dishDraft) return;
+    setUploadingPhoto(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
+      const d = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
+      if (!res.ok || !d?.url) {
+        showToast("error", d?.message ?? "Photo upload failed.");
+        return;
+      }
+      setDishDraft({ ...dishDraft, imageUrl: d.url });
+      showToast("success", "Dish photo uploaded.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleTestTelegram() {
+    setTestingTelegram(true);
+    try {
+      const res = await fetch("/api/admin/telegram-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: settings.telegramBotToken,
+          chatId: settings.telegramChatId,
+        }),
+      });
+      const d = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        showToast("error", d?.message ?? "Telegram test failed.");
+        return;
+      }
+      showToast("success", "Test Telegram alert sent!");
+    } finally {
+      setTestingTelegram(false);
+    }
+  }
+
   const tabs: { key: TabKey; label: string; count?: number }[] = [
     { key: "overview", label: "Overview" },
     {
@@ -763,6 +950,11 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       count: stats.pendingRes > 0 ? stats.pendingRes : undefined,
     },
     { key: "menu", label: "Menu", count: stats.totalMenu },
+    {
+      key: "reviews",
+      label: "Reviews",
+      count: reviews.length > 0 ? reviews.length : undefined,
+    },
     { key: "settings", label: "Settings" },
   ];
 
@@ -866,9 +1058,15 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           </div>
         )}
 
+        <ServiceRequestsBar
+          requests={serviceRequests}
+          onResolve={resolveRequest}
+        />
+
         {/* -------------------------------- OVERVIEW -------------------------------- */}
         {tab === "overview" && (
           <div className="space-y-8">
+            <AdminAnalytics orders={orders} />
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
@@ -1208,8 +1406,16 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                             <div>
                               <div className="flex flex-wrap items-center gap-3">
-                                <span className="rounded-[6px] border border-champagne/45 bg-champagne/15 px-3 py-1 font-serif text-xl text-champagne-light">
-                                  Table {order.tableCode}
+                                <span
+                                  className={`rounded-[6px] border px-3 py-1 font-serif text-xl ${
+                                    order.orderType === "TAKEAWAY"
+                                      ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
+                                      : "border-champagne/45 bg-champagne/15 text-champagne-light"
+                                  }`}
+                                >
+                                  {order.orderType === "TAKEAWAY"
+                                    ? "TAKEAWAY"
+                                    : `Table ${order.tableCode}`}
                                 </span>
                                 <span
                                   className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
@@ -1218,6 +1424,18 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }`}
                                 >
                                   {status}
+                                </span>
+                                <span
+                                  className={`rounded-[4px] border px-2 py-0.5 text-[10px] uppercase tracking-wider ${
+                                    order.paymentStatus === "PAID"
+                                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                                      : "border-amber-400/35 bg-amber-500/10 text-amber-200"
+                                  }`}
+                                >
+                                  {order.paymentStatus}
+                                  {order.paymentMethod
+                                    ? ` (${order.paymentMethod.toUpperCase()})`
+                                    : ""}
                                 </span>
                                 {timing.isDelayed && (
                                   <span className="rounded-[4px] border border-red-400/50 bg-red-500/20 px-2 py-0.5 text-[10px] uppercase tracking-wider text-red-200">
@@ -1232,6 +1450,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                 Created {formatDateTime(order.createdAt)}
                                 {order.guestName
                                   ? ` · Guest: ${order.guestName}`
+                                  : ""}
+                                {order.guestPhone
+                                  ? ` · ${order.guestPhone}`
                                   : ""}
                               </p>
                               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ivory-dim">
@@ -1267,9 +1488,48 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="mr-2 font-serif text-2xl text-champagne-light">
-                                {Number(order.totalGel).toFixed(2)} ₾
-                              </span>
+                              <div className="mr-2 text-right">
+                                <p className="font-serif text-2xl text-champagne-light">
+                                  {Number(order.totalGel).toFixed(2)} ₾
+                                </p>
+                                {order.serviceChargePercent > 0 && (
+                                  <p className="text-[11px] text-ivory-dim">
+                                    incl. {order.serviceChargePercent}% ({order.serviceChargeGel} ₾)
+                                  </p>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => printGuestBill(order)}
+                                className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-2 text-xs uppercase tracking-wider text-ivory/80 hover:border-champagne"
+                              >
+                                Print Bill
+                              </button>
+
+                              {status !== "CANCELLED" &&
+                                order.paymentStatus !== "PAID" && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        markOrderAsPaid(order, "cash")
+                                      }
+                                      className="cursor-pointer rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
+                                    >
+                                      Paid Cash
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        markOrderAsPaid(order, "card")
+                                      }
+                                      className="cursor-pointer rounded-[6px] border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs uppercase tracking-wider text-sky-200 hover:bg-sky-500/20"
+                                    >
+                                      Paid Card
+                                    </button>
+                                  </>
+                                )}
 
                               {status === "NEW" && (
                                 <button
@@ -1358,6 +1618,15 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                       {it.variantLabelEn}
                                     </span>
                                   )}
+                                  {it.selectedModifiers?.length > 0 && (
+                                    <span className="ml-2 text-xs text-emerald-200/80">
+                                      (+{" "}
+                                      {it.selectedModifiers
+                                        .map((m) => m.labelEn)
+                                        .join(", ")}
+                                      )
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="text-champagne-light">
                                   {(
@@ -1423,7 +1692,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           <TablesManager
             tables={tables}
             restaurantName={settings.restaurantName}
+            publicBaseUrl={settings.publicBaseUrl}
             onTablesChange={setTables}
+            onTabClosed={() => refreshAll(true)}
+            onOpenSettings={() => setTab("settings")}
+            onToast={showToast}
+            onUnauthorized={() => router.refresh()}
+          />
+        )}
+
+        {/* -------------------------------- REVIEWS --------------------------------- */}
+        {tab === "reviews" && (
+          <ReviewsManager
+            reviews={reviews}
+            onReviewsChange={setReviews}
             onToast={showToast}
             onUnauthorized={() => router.refresh()}
           />
@@ -1822,202 +2104,439 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
         {/* -------------------------------- SETTINGS -------------------------------- */}
         {tab === "settings" && (
-          <form
-            onSubmit={handleSaveSettings}
-            className="mx-auto max-w-4xl space-y-8 rounded-[6px] border border-champagne/20 bg-noir-2 p-7 sm:p-10"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-champagne/15 pb-6">
-              <div>
-                <h2 className="font-serif text-3xl font-light text-ivory">
-                  Restaurant Settings
-                </h2>
-                <p className="mt-1 text-sm text-ivory-dim">
-                  Changes appear in the site footer and booking limits
-                  immediately.
-                </p>
+          <div className="space-y-8">
+            <form
+              onSubmit={handleSaveSettings}
+              className="mx-auto max-w-4xl space-y-8 rounded-[6px] border border-champagne/20 bg-noir-2 p-7 sm:p-10"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-champagne/15 pb-6">
+                <div>
+                  <h2 className="font-serif text-3xl font-light text-ivory">
+                    Restaurant Settings
+                  </h2>
+                  <p className="mt-1 text-sm text-ivory-dim">
+                    Configure real venue info, QR URL, service charge, opening hours, Wi-Fi, and Telegram alerts.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-[6px] border border-champagne/25 px-3.5 py-2 text-sm text-ivory">
+                    <input
+                      type="checkbox"
+                      checked={settings.reservationsOpen}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          reservationsOpen: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-[#b89b6a]"
+                    />
+                    <span>Reservations Open</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-[6px] border border-champagne/25 px-3.5 py-2 text-sm text-ivory">
+                    <input
+                      type="checkbox"
+                      checked={settings.takeawayEnabled}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          takeawayEnabled: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-[#b89b6a]"
+                    />
+                    <span>Takeaway Enabled</span>
+                  </label>
+                </div>
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-3 rounded-[6px] border border-champagne/25 px-4 py-2.5 text-sm text-ivory">
-                <input
-                  type="checkbox"
-                  checked={settings.reservationsOpen}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      reservationsOpen: e.target.checked,
-                    })
-                  }
-                  className="h-4 w-4 accent-[#b89b6a]"
-                />
-                <span>Accepting Online Reservations</span>
-              </label>
-            </div>
+              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="sm:col-span-2 lg:col-span-1">
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Restaurant Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={settings.restaurantName}
+                    onChange={(e) =>
+                      setSettings({ ...settings, restaurantName: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
 
-            <div className="grid gap-6 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Restaurant Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.restaurantName}
-                  onChange={(e) =>
-                    setSettings({ ...settings, restaurantName: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Phone Number
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.phone}
+                    onChange={(e) =>
+                      setSettings({ ...settings, phone: e.target.value })
+                    }
+                    placeholder="+995 ..."
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Contact Email
+                  </label>
+                  <input
+                    type="email"
+                    value={settings.email}
+                    onChange={(e) =>
+                      setSettings({ ...settings, email: e.target.value })
+                    }
+                    placeholder="hello@yourcafe.ge"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Service Charge (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={settings.serviceChargePercent}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        serviceChargePercent: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Opening Hour (0–23)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={settings.openingHour}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        openingHour: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Closing Hour (1–24)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    value={settings.closingHour}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        closingHour: Number(e.target.value) || 23,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Total Seats (capacity)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={settings.totalSeats}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        totalSeats: Number(e.target.value) || 40,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Max Party Size
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={settings.maxPartySize}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        maxPartySize: Number(e.target.value) || 1,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-1">
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Public Base URL (for QR)
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.publicBaseUrl}
+                    onChange={(e) =>
+                      setSettings({ ...settings, publicBaseUrl: e.target.value })
+                    }
+                    placeholder="https://yourrestaurant.ge"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Max Party Size
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  required
-                  value={settings.maxPartySize}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      maxPartySize: Number(e.target.value) || 1,
-                    })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+              <div className="grid gap-6 border-t border-champagne/10 pt-6 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Address (EN)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.addressEn}
+                    onChange={(e) =>
+                      setSettings({ ...settings, addressEn: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Address (KA)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.addressKa}
+                    onChange={(e) =>
+                      setSettings({ ...settings, addressKa: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Address (RU)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.addressRu}
+                    onChange={(e) =>
+                      setSettings({ ...settings, addressRu: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Hours (EN)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.hoursEn}
+                    onChange={(e) =>
+                      setSettings({ ...settings, hoursEn: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Hours (KA)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.hoursKa}
+                    onChange={(e) =>
+                      setSettings({ ...settings, hoursKa: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Hours (RU)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.hoursRu}
+                    onChange={(e) =>
+                      setSettings({ ...settings, hoursRu: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Phone Number
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.phone}
-                  onChange={(e) =>
-                    setSettings({ ...settings, phone: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+              <div className="grid gap-6 border-t border-champagne/10 pt-6 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Guest Wi-Fi Name
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.wifiName}
+                    onChange={(e) =>
+                      setSettings({ ...settings, wifiName: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Guest Wi-Fi Password
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.wifiPassword}
+                    onChange={(e) =>
+                      setSettings({ ...settings, wifiPassword: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Instagram URL
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.instagramUrl}
+                    onChange={(e) =>
+                      setSettings({ ...settings, instagramUrl: e.target.value })
+                    }
+                    placeholder="https://instagram.com/..."
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Google Maps URL
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.googleMapsUrl}
+                    onChange={(e) =>
+                      setSettings({ ...settings, googleMapsUrl: e.target.value })
+                    }
+                    placeholder="https://maps.google.com/..."
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
+                    Google Review Link (for 4–5★ guests)
+                  </label>
+                  <input
+                    type="url"
+                    value={settings.googleReviewUrl}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        googleReviewUrl: e.target.value,
+                      })
+                    }
+                    placeholder="https://g.page/r/.../review"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Contact Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={settings.email}
-                  onChange={(e) =>
-                    setSettings({ ...settings, email: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-6 border-t border-champagne/10 pt-6 sm:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Address (EN)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.addressEn}
-                  onChange={(e) =>
-                    setSettings({ ...settings, addressEn: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Address (KA)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.addressKa}
-                  onChange={(e) =>
-                    setSettings({ ...settings, addressKa: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Address (RU)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.addressRu}
-                  onChange={(e) =>
-                    setSettings({ ...settings, addressRu: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+              <div className="space-y-4 border-t border-champagne/10 pt-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-serif text-xl font-light text-ivory">
+                      Telegram Staff Alerts
+                    </h3>
+                    <p className="text-xs text-ivory-dim">
+                      Instant pings for new QR orders, takeaway orders, bookings, waiter calls, and low ratings.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testingTelegram}
+                    onClick={handleTestTelegram}
+                    className="cursor-pointer rounded-[6px] border border-sky-400/40 bg-sky-500/10 px-3.5 py-2 text-xs uppercase tracking-wider text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+                  >
+                    {testingTelegram ? "Sending…" : "Test Telegram"}
+                  </button>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={settings.telegramBotToken}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        telegramBotToken: e.target.value,
+                      })
+                    }
+                    placeholder="Bot Token (from @BotFather)"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 font-mono text-xs text-ivory outline-none focus:border-champagne"
+                  />
+                  <input
+                    type="text"
+                    value={settings.telegramChatId}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        telegramChatId: e.target.value,
+                      })
+                    }
+                    placeholder="Chat / Group ID (e.g. -1001234567890)"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 font-mono text-xs text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Hours (EN)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.hoursEn}
-                  onChange={(e) =>
-                    setSettings({ ...settings, hoursEn: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="btn-lux-solid cursor-pointer disabled:opacity-60"
+                >
+                  {savingSettings ? "Saving…" : "Save Settings"}
+                </button>
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Hours (KA)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.hoursKa}
-                  onChange={(e) =>
-                    setSettings({ ...settings, hoursKa: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                  Hours (RU)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settings.hoursRu}
-                  onChange={(e) =>
-                    setSettings({ ...settings, hoursRu: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
-              </div>
-            </div>
+            </form>
 
-            <div className="flex justify-end pt-2">
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="btn-lux-solid cursor-pointer disabled:opacity-60"
-              >
-                {savingSettings ? "Saving…" : "Save Settings"}
-              </button>
-            </div>
-          </form>
+            <PasswordManager
+              hasCustomAdminPassword={settings.hasCustomAdminPassword}
+              hasCustomKitchenPassword={settings.hasCustomKitchenPassword}
+              onToast={showToast}
+              onUpdated={(a, k) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  hasCustomAdminPassword: a ? true : prev.hasCustomAdminPassword,
+                  hasCustomKitchenPassword: k
+                    ? true
+                    : prev.hasCustomKitchenPassword,
+                }))
+              }
+            />
+          </div>
         )}
       </main>
 
@@ -2355,6 +2874,245 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             setDishDraft({
                               ...dishDraft,
                               variants: dishDraft.variants.filter(
+                                (_, i) => i !== idx
+                              ),
+                            })
+                          }
+                          className="cursor-pointer rounded-[6px] border border-red-400/30 px-2.5 py-2 text-xs text-red-200 hover:bg-red-500/10"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Dish Photo, Station, Schedule & Dietary Tags */}
+              <div className="grid gap-4 rounded-[6px] border border-champagne/15 bg-noir/60 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Dish Photo (URL or Upload)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={dishDraft.imageUrl}
+                      onChange={(e) =>
+                        setDishDraft({ ...dishDraft, imageUrl: e.target.value })
+                      }
+                      placeholder="/uploads/... or https://..."
+                      className="min-w-0 flex-1 rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-xs text-ivory outline-none focus:border-champagne"
+                    />
+                    <label className="inline-flex cursor-pointer items-center rounded-[6px] border border-champagne/40 bg-champagne/10 px-3 py-2 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir">
+                      {uploadingPhoto ? "…" : "Upload"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={uploadingPhoto}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadPhoto(f);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {dishDraft.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={dishDraft.imageUrl}
+                      alt="Preview"
+                      className="mt-2 h-20 w-28 rounded-[6px] border border-champagne/25 object-cover"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Station
+                  </label>
+                  <select
+                    value={dishDraft.station}
+                    onChange={(e) =>
+                      setDishDraft({
+                        ...dishDraft,
+                        station: e.target.value === "bar" ? "bar" : "kitchen",
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                  >
+                    <option value="kitchen">Kitchen (Food)</option>
+                    <option value="bar">Bar (Drinks)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Time Window (optional)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="09:00"
+                      value={dishDraft.availableFrom}
+                      onChange={(e) =>
+                        setDishDraft({
+                          ...dishDraft,
+                          availableFrom: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-[6px] border border-champagne/25 bg-noir px-2 py-2 text-xs text-ivory outline-none"
+                    />
+                    <span className="text-ivory-dim">–</span>
+                    <input
+                      type="text"
+                      placeholder="12:00"
+                      value={dishDraft.availableUntil}
+                      onChange={(e) =>
+                        setDishDraft({
+                          ...dishDraft,
+                          availableUntil: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-[6px] border border-champagne/25 bg-noir px-2 py-2 text-xs text-ivory outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="mb-2 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Dietary / Allergen Tags
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {DIETARY_TAGS.map((tag) => {
+                      const active = dishDraft.dietaryTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setDishDraft({
+                              ...dishDraft,
+                              dietaryTags: active
+                                ? dishDraft.dietaryTags.filter((t) => t !== tag)
+                                : [...dishDraft.dietaryTags, tag],
+                            })
+                          }
+                          className={`cursor-pointer rounded-[4px] border px-2.5 py-1 text-[11px] uppercase tracking-wider ${
+                            active
+                              ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                              : "border-ivory/20 text-ivory/65"
+                          }`}
+                        >
+                          {tag.replace("_", " ")}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Modifiers / Add-ons Builder */}
+              <div className="space-y-3 rounded-[6px] border border-champagne/15 bg-noir/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-champagne">
+                      Modifiers / Add-ons (optional)
+                    </p>
+                    <p className="mt-0.5 text-xs text-ivory-dim">
+                      E.g. Oat Milk (+2 ₾), Extra Cheese (+4 ₾), No Cilantro (+0 ₾).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDishDraft({
+                        ...dishDraft,
+                        modifiers: [
+                          ...dishDraft.modifiers,
+                          {
+                            key: "",
+                            labelEn: "",
+                            labelKa: "",
+                            labelRu: "",
+                            priceDeltaGel: "0",
+                          },
+                        ],
+                      })
+                    }
+                    className="cursor-pointer rounded-[6px] border border-champagne/40 bg-champagne/10 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
+                  >
+                    + Add Modifier
+                  </button>
+                </div>
+
+                {dishDraft.modifiers.length > 0 && (
+                  <div className="space-y-2">
+                    {dishDraft.modifiers.map((mod, idx) => (
+                      <div
+                        key={idx}
+                        className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_100px_auto]"
+                      >
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label EN"
+                          value={mod.labelEn}
+                          onChange={(e) => {
+                            const next = [...dishDraft.modifiers];
+                            next[idx] = { ...mod, labelEn: e.target.value };
+                            setDishDraft({ ...dishDraft, modifiers: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none focus:border-champagne"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label KA"
+                          value={mod.labelKa}
+                          onChange={(e) => {
+                            const next = [...dishDraft.modifiers];
+                            next[idx] = { ...mod, labelKa: e.target.value };
+                            setDishDraft({ ...dishDraft, modifiers: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none focus:border-champagne"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label RU"
+                          value={mod.labelRu}
+                          onChange={(e) => {
+                            const next = [...dishDraft.modifiers];
+                            next[idx] = { ...mod, labelRu: e.target.value };
+                            setDishDraft({ ...dishDraft, modifiers: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none focus:border-champagne"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="+₾"
+                          value={mod.priceDeltaGel}
+                          onChange={(e) => {
+                            const next = [...dishDraft.modifiers];
+                            next[idx] = {
+                              ...mod,
+                              priceDeltaGel: e.target.value,
+                            };
+                            setDishDraft({ ...dishDraft, modifiers: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none focus:border-champagne"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDishDraft({
+                              ...dishDraft,
+                              modifiers: dishDraft.modifiers.filter(
                                 (_, i) => i !== idx
                               ),
                             })

@@ -9,10 +9,12 @@ import { Footer } from "@/components/Footer";
 import { GridLines } from "@/components/GridLines";
 import { Navbar } from "@/components/Navbar";
 import { Reveal } from "@/components/Reveal";
+import { TakeawayButtonAndModal } from "@/components/TakeawayOrderModal";
 import { routing, type AppLocale } from "@/i18n/routing";
 import {
   formatMenuItemPriceRange,
   formatPrice,
+  getPublicSettings,
   GROUP_ORDER,
   loadMenuItems,
   normalizeCategory,
@@ -37,9 +39,12 @@ export async function generateMetadata({
   if (!hasLocale(routing.locales, locale)) {
     return {};
   }
-  const t = await getTranslations({ locale, namespace: "Menu" });
+  const [t, settings] = await Promise.all([
+    getTranslations({ locale, namespace: "Menu" }),
+    getPublicSettings(),
+  ]);
   return {
-    title: t("pageMetaTitle"),
+    title: `${t("pageMetaTitle")} — ${settings.restaurantName}`,
     description: t("pageMetaDescription"),
   };
 }
@@ -57,10 +62,12 @@ export default async function MenuPage({
   setRequestLocale(locale);
   const appLocale = locale as AppLocale;
 
-  const [tMenu, tCat, { items }] = await Promise.all([
+  const [tMenu, tCat, tDiet, { items }, settings] = await Promise.all([
     getTranslations("Menu"),
     getTranslations("Categories"),
+    getTranslations("Dietary"),
     loadMenuItems(),
+    getPublicSettings(),
   ]);
 
   const buckets: Record<MenuGroupKey, LocalizedMenuItem[]> = {
@@ -86,7 +93,7 @@ export default async function MenuPage({
       <Navbar />
 
       <main>
-        {/* 1. Compact culinary hero banner */}
+        {/* 1. Hero banner */}
         <section className="relative flex h-[48vh] max-h-[500px] min-h-[360px] items-center justify-center overflow-hidden bg-noir pt-20">
           <Image
             src="/images/chef-fire.webp"
@@ -118,10 +125,15 @@ export default async function MenuPage({
             >
               {tMenu("pageTitle")}
             </FlankedTitle>
+            {settings.takeawayEnabled && (
+              <div className="mt-8">
+                <TakeawayButtonAndModal />
+              </div>
+            )}
           </div>
         </section>
 
-        {/* 2. Full menu courses separated by full-bleed photography bands */}
+        {/* 2. Full menu courses */}
         {groups.map((group, idx) => {
           const isLast = idx === groups.length - 1;
           return (
@@ -161,7 +173,6 @@ export default async function MenuPage({
                           item.descriptionRu,
                           item.descriptionEn
                         );
-
                         const priceDisplay = formatMenuItemPriceRange(
                           item,
                           tMenu("currency"),
@@ -169,55 +180,89 @@ export default async function MenuPage({
                         );
 
                         return (
-                          <article key={item.slug}>
-                            <div className="flex items-center gap-4">
-                              <h3 className="min-w-0 font-sans text-[15px] font-normal uppercase tracking-[0.18em] text-champagne-light sm:text-base">
-                                {name}
-                              </h3>
-                              <span
-                                className="double-rule min-w-8 flex-1"
-                                aria-hidden="true"
+                          <article key={item.slug} className="flex gap-4">
+                            {item.imageUrl && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt={name}
+                                className="h-24 w-24 shrink-0 rounded-[6px] border border-champagne/20 object-cover sm:h-28 sm:w-28"
                               />
-                              <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
-                                {priceDisplay}
-                              </span>
-                            </div>
-
-                            <p className="mt-2.5 text-[15px] font-light leading-relaxed text-ivory/90 sm:text-base">
-                              {description}
-                            </p>
-
-                            {(item.variants.length > 0 ||
-                              item.pricingUnit === "piece") && (
-                              <div className="mt-3 flex flex-wrap gap-2">
-                                {item.variants.map((v) => (
-                                  <span
-                                    key={v.key}
-                                    className="rounded-[4px] border border-champagne/25 bg-noir-2 px-2.5 py-0.5 text-[11px] tracking-wider text-ivory/80"
-                                  >
-                                    {pickVariantLabel(appLocale, v)} ·{" "}
-                                    <span className="text-champagne-light">
-                                      {formatPrice(v.priceGel)}{" "}
-                                      {tMenu("currency")}
-                                    </span>
-                                  </span>
-                                ))}
-                                {item.pricingUnit === "piece" && (
-                                  <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
-                                    {tMenu("minPieces", {
-                                      count: item.minQuantity,
-                                    })}
-                                  </span>
-                                )}
-                              </div>
                             )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-3">
+                                <h3 className="min-w-0 font-sans text-[15px] font-normal uppercase tracking-[0.18em] text-champagne-light sm:text-base">
+                                  {name}
+                                </h3>
+                                <span
+                                  className="double-rule min-w-6 flex-1"
+                                  aria-hidden="true"
+                                />
+                                <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
+                                  {priceDisplay}
+                                </span>
+                              </div>
+
+                              <p className="mt-2 text-[15px] font-light leading-relaxed text-ivory/90">
+                                {description}
+                              </p>
+
+                              {(item.variants.length > 0 ||
+                                item.pricingUnit === "piece" ||
+                                item.dietaryTags.length > 0 ||
+                                item.modifiers.length > 0 ||
+                                (item.availableFrom && item.availableUntil)) && (
+                                <div className="mt-3 flex flex-wrap gap-1.5">
+                                  {item.variants.map((v) => (
+                                    <span
+                                      key={v.key}
+                                      className="rounded-[4px] border border-champagne/25 bg-noir-2 px-2 py-0.5 text-[11px] tracking-wider text-ivory/80"
+                                    >
+                                      {pickVariantLabel(appLocale, v)} ·{" "}
+                                      <span className="text-champagne-light">
+                                        {formatPrice(v.priceGel)}{" "}
+                                        {tMenu("currency")}
+                                      </span>
+                                    </span>
+                                  ))}
+                                  {item.pricingUnit === "piece" && (
+                                    <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                                      {tMenu("minPieces", {
+                                        count: item.minQuantity,
+                                      })}
+                                    </span>
+                                  )}
+                                  {item.dietaryTags.map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded-[4px] border border-ivory/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-ivory/65"
+                                    >
+                                      {tDiet(tag)}
+                                    </span>
+                                  ))}
+                                  {item.modifiers.length > 0 && (
+                                    <span className="rounded-[4px] border border-emerald-400/25 px-2 py-0.5 text-[10px] uppercase tracking-wider text-emerald-200/80">
+                                      {tMenu("modifiersHint")}
+                                    </span>
+                                  )}
+                                  {item.availableFrom && item.availableUntil && (
+                                    <span className="rounded-[4px] border border-amber-400/25 px-2 py-0.5 text-[10px] uppercase tracking-wider text-amber-200/80">
+                                      {tMenu("availableWindow", {
+                                        from: item.availableFrom,
+                                        until: item.availableUntil,
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </article>
                         );
                       })}
-                  </div>
-                </Reveal>
-              </div>
-            </section>
+                    </div>
+                  </Reveal>
+                </div>
+              </section>
 
               {!isLast && (
                 <div

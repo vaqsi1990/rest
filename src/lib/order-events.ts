@@ -1,10 +1,16 @@
 import { EventEmitter } from "node:events";
 
 export type OrderEventPayload = {
-  type: "created" | "updated" | "deleted";
-  orderId: number;
-  orderNumber: string;
-  status: string;
+  type:
+    | "created"
+    | "updated"
+    | "deleted"
+    | "service_request"
+    | "menu_updated"
+    | "review_created";
+  orderId?: number;
+  orderNumber?: string;
+  status?: string;
   tableCode?: string;
   at: string;
 };

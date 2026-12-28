@@ -59,6 +59,14 @@ export async function PATCH(
     patch.seats = n;
   }
 
+  if (body.tablePin !== undefined) {
+    const v = typeof body.tablePin === "string" ? body.tablePin.trim() : "";
+    if (v && (v.length < 4 || v.length > 12)) {
+      return NextResponse.json({ error: "invalid_pin" }, { status: 400 });
+    }
+    patch.tablePin = v || null;
+  }
+
   if (body.isActive !== undefined) {
     patch.isActive = Boolean(body.isActive);
   }

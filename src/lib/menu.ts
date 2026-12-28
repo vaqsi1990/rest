@@ -9,7 +9,13 @@ import {
   type LocalizedMenuItem,
   type MenuGroupKey,
 } from "./menu-helpers";
-import { getSettings, listMenuItems } from "./store";
+import {
+  getPublicSettingsDirect,
+  listGuestReviews,
+  listMenuItems,
+  type GuestReviewRecord,
+  type PublicSettingsRecord,
+} from "./store";
 
 export {
   formatMenuItemPriceRange,
@@ -42,6 +48,12 @@ export async function loadMenuItems(): Promise<LoadMenuResult> {
       maxQuantity: item.maxQuantity,
       quickCounts: item.quickCounts,
       variants: item.variants,
+      imageUrl: item.imageUrl,
+      station: item.station,
+      dietaryTags: item.dietaryTags,
+      modifiers: item.modifiers,
+      availableFrom: item.availableFrom,
+      availableUntil: item.availableUntil,
       isFeatured: item.isFeatured,
       nameKa: item.nameKa,
       nameRu: item.nameRu,
@@ -54,8 +66,14 @@ export async function loadMenuItems(): Promise<LoadMenuResult> {
   };
 }
 
-export async function getPublicSettings() {
+export async function getPublicSettings(): Promise<PublicSettingsRecord> {
   "use cache";
   cacheTag("settings");
-  return getSettings();
+  return getPublicSettingsDirect();
+}
+
+export async function loadPublishedReviews(): Promise<GuestReviewRecord[]> {
+  "use cache";
+  cacheTag("reviews");
+  return listGuestReviews(true);
 }

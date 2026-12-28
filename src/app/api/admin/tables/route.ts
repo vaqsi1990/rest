@@ -31,6 +31,11 @@ export async function POST(request: Request) {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const seats = body.seats === undefined ? 4 : Number(body.seats);
   const isActive = body.isActive === undefined ? true : Boolean(body.isActive);
+  const rawPin = typeof body.tablePin === "string" ? body.tablePin.trim() : "";
+  if (rawPin && (rawPin.length < 4 || rawPin.length > 12)) {
+    return NextResponse.json({ error: "invalid_pin" }, { status: 400 });
+  }
+  const tablePin = rawPin || null;
 
   if (
     code.length < 1 ||
@@ -45,7 +50,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const table = await createTable({ code, name, seats, isActive });
+    const table = await createTable({ code, name, seats, tablePin, isActive });
     return NextResponse.json({ table }, { status: 201 });
   } catch (error) {
     if (error instanceof DuplicateTableCodeError) {

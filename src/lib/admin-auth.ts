@@ -1,10 +1,16 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { StaffRole } from "./order-workflow";
 import {
   createAdminSession,
   deleteAdminSession,
+  getRawSettings,
   getValidAdminSession,
   type StaffSession,
 } from "./store";
@@ -27,17 +33,46 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+export function hashPassword(plain: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const derived = scryptSync(plain, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPasswordHash(plain: string, stored: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, hexHash] = parts;
+  if (!salt || !hexHash) return false;
+  try {
+    const derived = scryptSync(plain, salt, 64);
+    const expected = Buffer.from(hexHash, "hex");
+    if (derived.length !== expected.length) return false;
+    return timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 function safeEqualPassword(input: string, expectedPassword: string): boolean {
   const expected = createHash("sha256").update(expectedPassword).digest();
   const actual = createHash("sha256").update(input).digest();
   return timingSafeEqual(expected, actual);
 }
 
-export function verifyAdminPassword(input: string): boolean {
+export async function verifyAdminPassword(input: string): Promise<boolean> {
+  const settings = await getRawSettings();
+  if (settings.adminPasswordHash) {
+    return verifyPasswordHash(input, settings.adminPasswordHash);
+  }
   return safeEqualPassword(input, getAdminPassword());
 }
 
-export function verifyKitchenPassword(input: string): boolean {
+export async function verifyKitchenPassword(input: string): Promise<boolean> {
+  const settings = await getRawSettings();
+  if (settings.kitchenPasswordHash) {
+    return verifyPasswordHash(input, settings.kitchenPasswordHash);
+  }
   return safeEqualPassword(input, getKitchenPassword());
 }
 

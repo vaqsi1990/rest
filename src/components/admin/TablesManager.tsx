@@ -9,6 +9,7 @@ type TableDraft = {
   code: string;
   name: string;
   seats: string;
+  tablePin: string;
   isActive: boolean;
 };
 
@@ -18,11 +19,12 @@ function QrPreview({ url, code }: { url: string; code: string }) {
   useEffect(() => {
     let active = true;
     QRCode.toDataURL(url, {
-      width: 320,
-      margin: 2,
+      width: 360,
+      margin: 3,
+      errorCorrectionLevel: "H",
       color: {
-        dark: "#0a0a0a",
-        light: "#ede6da",
+        dark: "#000000",
+        light: "#ffffff",
       },
     })
       .then((src) => {
@@ -38,7 +40,7 @@ function QrPreview({ url, code }: { url: string; code: string }) {
 
   if (!dataUrl) {
     return (
-      <div className="flex h-40 w-40 items-center justify-center rounded-[6px] border border-champagne/20 bg-ivory/10 text-xs text-ivory-dim">
+      <div className="flex h-40 w-40 items-center justify-center rounded-[6px] border border-champagne/20 bg-white text-xs text-neutral-500">
         Generating…
       </div>
     );
@@ -49,7 +51,7 @@ function QrPreview({ url, code }: { url: string; code: string }) {
     <img
       src={dataUrl}
       alt={`QR code for table ${code}`}
-      className="h-40 w-40 rounded-[6px] border border-champagne/30 bg-ivory"
+      className="h-40 w-40 rounded-[6px] border border-champagne/30 bg-white"
     />
   );
 }
@@ -60,22 +62,21 @@ async function generateTableCardPng(
   table: TableRecord
 ): Promise<string> {
   const qrDataUrl = await QRCode.toDataURL(url, {
-    width: 600,
-    margin: 2,
-    color: { dark: "#0a0a0a", light: "#f7f3eb" },
+    width: 640,
+    margin: 3,
+    errorCorrectionLevel: "H",
+    color: { dark: "#000000", light: "#ffffff" },
   });
 
   const canvas = document.createElement("canvas");
   canvas.width = 760;
-  canvas.height = 1040;
+  canvas.height = 1080;
   const ctx = canvas.getContext("2d");
   if (!ctx) return qrDataUrl;
 
-  // Obsidian luxury background
   ctx.fillStyle = "#0a0a0a";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Double champagne hairline border
   ctx.strokeStyle = "#b89b6a";
   ctx.lineWidth = 3;
   ctx.strokeRect(32, 32, canvas.width - 64, canvas.height - 64);
@@ -83,23 +84,19 @@ async function generateTableCardPng(
   ctx.strokeStyle = "rgba(184, 155, 106, 0.45)";
   ctx.strokeRect(46, 46, canvas.width - 92, canvas.height - 92);
 
-  // Restaurant Name
   ctx.fillStyle = "#d9c59e";
   ctx.textAlign = "center";
   ctx.font = "300 34px Georgia, serif";
   ctx.fillText(restaurantName.toUpperCase(), canvas.width / 2, 128);
 
-  // Table Code
   ctx.fillStyle = "#ede6da";
   ctx.font = "400 72px Georgia, serif";
   ctx.fillText(`TABLE ${table.code}`, canvas.width / 2, 224);
 
-  // Table Name
   ctx.fillStyle = "#b89b6a";
   ctx.font = "300 26px sans-serif";
   ctx.fillText(table.name.toUpperCase(), canvas.width / 2, 272);
 
-  // QR Image
   const img = new Image();
   img.src = qrDataUrl;
   await new Promise<void>((resolve, reject) => {
@@ -109,19 +106,27 @@ async function generateTableCardPng(
 
   const qrSize = 480;
   const qrX = (canvas.width - qrSize) / 2;
-  const qrY = 330;
-  ctx.fillStyle = "#f7f3eb";
+  const qrY = 326;
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
   ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
 
-  // Call to action
   ctx.fillStyle = "#ede6da";
   ctx.font = "300 28px Georgia, serif";
-  ctx.fillText("Scan to View Menu & Order", canvas.width / 2, 900);
+  ctx.fillText("Scan to View Menu & Order", canvas.width / 2, 896);
 
-  ctx.fillStyle = "#8a847a";
-  ctx.font = "300 18px sans-serif";
-  ctx.fillText("No app required • Instant kitchen service", canvas.width / 2, 945);
+  if (table.tablePin) {
+    ctx.fillStyle = "#d9c59e";
+    ctx.font = "500 26px monospace";
+    ctx.fillText(`TABLE PIN: ${table.tablePin}`, canvas.width / 2, 948);
+    ctx.fillStyle = "#8a847a";
+    ctx.font = "300 18px sans-serif";
+    ctx.fillText("No app required • Instant table service", canvas.width / 2, 990);
+  } else {
+    ctx.fillStyle = "#8a847a";
+    ctx.font = "300 18px sans-serif";
+    ctx.fillText("No app required • Instant table service", canvas.width / 2, 948);
+  }
 
   return canvas.toDataURL("image/png");
 }
@@ -129,26 +134,35 @@ async function generateTableCardPng(
 export function TablesManager({
   tables,
   restaurantName,
+  publicBaseUrl,
   onTablesChange,
+  onTabClosed,
+  onOpenSettings,
   onToast,
   onUnauthorized,
 }: {
   tables: TableRecord[];
   restaurantName: string;
+  publicBaseUrl: string;
   onTablesChange: (tables: TableRecord[]) => void;
+  onTabClosed: () => void;
+  onOpenSettings: () => void;
   onToast: (type: "success" | "error", msg: string) => void;
   onUnauthorized: () => void;
 }) {
-  const origin = useSyncExternalStore(
+  const browserOrigin = useSyncExternalStore(
     () => () => {},
     () => window.location.origin,
     () => "http://localhost:3000"
   );
+  const baseUrl = (publicBaseUrl || browserOrigin).replace(/\/+$/, "");
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(baseUrl);
+
   const [draft, setDraft] = useState<TableDraft | null>(null);
   const [saving, setSaving] = useState(false);
 
   function getTableUrl(table: TableRecord): string {
-    return `${origin}/table/${table.qrToken}`;
+    return `${baseUrl}/table/${table.qrToken}`;
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -170,6 +184,7 @@ export function TablesManager({
           code: draft.code,
           name: draft.name,
           seats: Number(draft.seats),
+          tablePin: draft.tablePin.trim() || null,
           isActive: draft.isActive,
         }),
       });
@@ -183,6 +198,10 @@ export function TablesManager({
       } | null;
       if (res.status === 409) {
         onToast("error", "A table with that code already exists.");
+        return;
+      }
+      if (data?.error === "invalid_pin") {
+        onToast("error", "Table PIN must be 4–12 characters or left blank.");
         return;
       }
       if (!res.ok || !data?.table) {
@@ -222,15 +241,39 @@ export function TablesManager({
       }
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as { table: TableRecord };
-      onTablesChange(
-        tables.map((t) => (t.id === table.id ? data.table : t))
-      );
+      onTablesChange(tables.map((t) => (t.id === table.id ? data.table : t)));
       onToast(
         "success",
         `Table ${table.code} ${data.table.isActive ? "activated" : "paused"}.`
       );
     } catch {
       onToast("error", "Could not update table status.");
+    }
+  }
+
+  async function handleCloseTab(table: TableRecord, method: "cash" | "card") {
+    const res = await fetch(`/api/admin/tables/${table.id}/close-tab`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paymentMethod: method }),
+    });
+    if (res.status === 401) {
+      onUnauthorized();
+      return;
+    }
+    if (!res.ok) {
+      onToast("error", "Could not close table tab.");
+      return;
+    }
+    const d = (await res.json()) as { closedOrders: number };
+    if (d.closedOrders === 0) {
+      onToast("success", `Table ${table.code} has no unpaid orders.`);
+    } else {
+      onToast(
+        "success",
+        `Closed ${d.closedOrders} order(s) for Table ${table.code} (${method.toUpperCase()}).`
+      );
+      onTabClosed();
     }
   }
 
@@ -252,9 +295,7 @@ export function TablesManager({
       }
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as { table: TableRecord };
-      onTablesChange(
-        tables.map((t) => (t.id === table.id ? data.table : t))
-      );
+      onTablesChange(tables.map((t) => (t.id === table.id ? data.table : t)));
       onToast("success", `New QR code generated for Table ${table.code}.`);
     } catch {
       onToast("error", "Could not regenerate QR code.");
@@ -334,21 +375,46 @@ export function TablesManager({
             Tables &amp; QR Codes
           </h2>
           <p className="mt-1 text-sm text-ivory-dim">
-            Each table receives a unique QR link. Guests scan it to browse the
-            menu and send orders straight to the kitchen.
+            High-contrast QR codes encoding{" "}
+            <span className="font-mono text-xs text-champagne-light">
+              {baseUrl}/table/…
+            </span>
           </p>
         </div>
 
         <button
           type="button"
           onClick={() =>
-            setDraft({ code: "", name: "", seats: "4", isActive: true })
+            setDraft({
+              code: "",
+              name: "",
+              seats: "4",
+              tablePin: "",
+              isActive: true,
+            })
           }
           className="btn-lux-solid cursor-pointer"
         >
           + Add Table
         </button>
       </div>
+
+      {isLocalhost && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          <p>
+            QR codes currently point to <code>{baseUrl}</code>. Phones cannot
+            scan <code>localhost</code> — set your live domain or LAN IP (e.g.{" "}
+            <code>http://192.168.1.10:3000</code>) in Settings before printing.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="cursor-pointer rounded-[6px] border border-amber-300/50 px-3 py-1.5 text-xs uppercase tracking-wider text-amber-100 hover:bg-amber-400/20"
+          >
+            Set Public URL
+          </button>
+        </div>
+      )}
 
       {tables.length === 0 ? (
         <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
@@ -391,6 +457,11 @@ export function TablesManager({
                       >
                         {table.isActive ? "Active" : "Paused"}
                       </span>
+                      {table.tablePin && (
+                        <span className="rounded-[4px] border border-champagne/40 bg-champagne/10 px-2 py-0.5 font-mono text-[11px] text-champagne-light">
+                          PIN: {table.tablePin}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-base text-ivory">{table.name}</p>
                     <p className="mt-0.5 text-sm text-ivory-dim">
@@ -402,6 +473,20 @@ export function TablesManager({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCloseTab(table, "cash")}
+                      className="cursor-pointer rounded-[6px] border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
+                    >
+                      Close Tab (Cash)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCloseTab(table, "card")}
+                      className="cursor-pointer rounded-[6px] border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 text-xs uppercase tracking-wider text-sky-200 hover:bg-sky-500/20"
+                    >
+                      Close Tab (Card)
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleCopyUrl(table)}
@@ -445,6 +530,7 @@ export function TablesManager({
                           code: table.code,
                           name: table.name,
                           seats: String(table.seats),
+                          tablePin: table.tablePin ?? "",
                           isActive: table.isActive,
                         })
                       }
@@ -523,21 +609,38 @@ export function TablesManager({
                 />
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                  Seats
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  required
-                  value={draft.seats}
-                  onChange={(e) =>
-                    setDraft({ ...draft, seats: e.target.value })
-                  }
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
-                />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Seats
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={draft.seats}
+                    onChange={(e) =>
+                      setDraft({ ...draft, seats: e.target.value })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Table PIN (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={draft.tablePin}
+                    onChange={(e) =>
+                      setDraft({ ...draft, tablePin: e.target.value })
+                    }
+                    placeholder="e.g. 4821"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 font-mono text-sm text-ivory outline-none placeholder:font-sans placeholder:text-ivory/30 focus:border-champagne"
+                  />
+                </div>
               </div>
 
               <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ivory">
