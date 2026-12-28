@@ -23,6 +23,7 @@ import {
   type LocalizedMenuItem,
   type MenuGroupKey,
 } from "@/lib/menu";
+import { isNextImageOptimizable } from "@/lib/menu-helpers";
 
 const BAND_IMAGES = [
   "/images/signature-khachapuri.webp",
@@ -209,14 +210,17 @@ export default async function MenuPage({
                         return (
                           <article key={item.slug} className="flex gap-4">
                             {item.imageUrl && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.imageUrl}
-                                alt={name}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-24 w-24 shrink-0 rounded-[6px] border border-champagne/20 object-cover sm:h-28 sm:w-28"
-                              />
+                              <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-[6px] border border-champagne/20 sm:h-28 sm:w-28">
+                                <Image
+                                  src={item.imageUrl}
+                                  alt={name}
+                                  fill
+                                  sizes="(max-width: 640px) 96px, 112px"
+                                  quality={85}
+                                  unoptimized={!isNextImageOptimizable(item.imageUrl)}
+                                  className="object-cover"
+                                />
+                              </div>
                             )}
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-3">

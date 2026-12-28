@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "@/i18n/navigation";
@@ -12,6 +13,7 @@ import {
   formatPrice,
   formatQuantityLabel,
   isDishCurrentlyAvailable,
+  isNextImageOptimizable,
   normalizeCategory,
   pickLocalizedText,
   pickVariantLabel,
@@ -1186,14 +1188,17 @@ export function TableOrderClient({
                 }`}
               >
                 {item.imageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={item.imageUrl}
-                    alt={name}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-44 w-full border-b border-champagne/15 object-cover"
-                  />
+                  <div className="relative h-44 w-full border-b border-champagne/15">
+                    <Image
+                      src={item.imageUrl}
+                      alt={name}
+                      fill
+                      sizes="(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 33vw"
+                      quality={85}
+                      unoptimized={!isNextImageOptimizable(item.imageUrl)}
+                      className="object-cover"
+                    />
+                  </div>
                 )}
 
                 <div className="flex flex-1 flex-col justify-between p-5">

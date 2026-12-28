@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 import { Link } from "@/i18n/navigation";
@@ -7,6 +8,7 @@ import type { AppLocale } from "@/i18n/routing";
 import {
   formatMenuItemPriceRange,
   formatPrice,
+  isNextImageOptimizable,
   pickLocalizedText,
   pickVariantLabel,
   type LocalizedMenuItem,
@@ -76,16 +78,17 @@ export function MenuSection({ items }: { items: LocalizedMenuItem[] }) {
                 return (
                   <article key={item.slug} className="flex gap-4">
                     {item.imageUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.imageUrl}
-                        alt={name}
-                        loading="lazy"
-                        decoding="async"
-                        width={96}
-                        height={96}
-                        className="h-20 w-20 shrink-0 rounded-[6px] border border-champagne/20 object-cover sm:h-24 sm:w-24"
-                      />
+                      <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-[6px] border border-champagne/20 sm:h-24 sm:w-24">
+                        <Image
+                          src={item.imageUrl}
+                          alt={name}
+                          fill
+                          sizes="(max-width: 640px) 80px, 96px"
+                          quality={85}
+                          unoptimized={!isNextImageOptimizable(item.imageUrl)}
+                          className="object-cover"
+                        />
+                      </div>
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-3">

@@ -3808,6 +3808,29 @@ export async function deleteMediaAssetIfUnused(
   imageUrl: string | null | undefined
 ): Promise<void> {
   if (!imageUrl) return;
+
+  const utMatch = /^https:\/\/(?:utfs\.io|[a-z0-9-]+\.ufs\.sh)\/f\/([a-zA-Z0-9._-]+)$/i.exec(
+    imageUrl
+  );
+  if (utMatch) {
+    if (!process.env.UPLOADTHING_TOKEN?.trim()) return;
+    const db = getDb();
+    if (db) {
+      const refs = await db
+        .select({ id: menuItems.id })
+        .from(menuItems)
+        .where(eq(menuItems.imageUrl, imageUrl))
+        .limit(1);
+      if (refs.length > 0) return;
+    } else {
+      const local = await readLocalStore();
+      if (local.menuItems.some((item) => item.imageUrl === imageUrl)) return;
+    }
+    const { UTApi } = await import("uploadthing/server");
+    await new UTApi().deleteFiles(utMatch[1]).catch(() => {});
+    return;
+  }
+
   const match = /^\/api\/media\/([a-zA-Z0-9-]+)$/.exec(imageUrl);
   if (!match) return;
   const id = match[1];

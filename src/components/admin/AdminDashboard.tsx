@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -10,6 +11,7 @@ import {
   formatPrice,
   formatQuantityLabel,
   getMinVariantPrice,
+  isNextImageOptimizable,
   normalizeCategory,
   type DietaryTag,
   type MenuStation,
@@ -29,6 +31,7 @@ import type {
   TableOrderRecord,
   TableRecord,
 } from "@/lib/store";
+import { useUploadThing } from "@/lib/uploadthing";
 import { AdminAnalytics } from "./AdminAnalytics";
 import { PasswordManager } from "./PasswordManager";
 import { ReviewsManager } from "./ReviewsManager";
@@ -243,6 +246,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const [settings, setSettings] = useState<RestaurantSettingsRecord>(
     initialData.settings
   );
+  const { startUpload } = useUploadThing("dishImage");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
@@ -930,7 +934,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   async function compressImageForUpload(file: File): Promise<File> {
     if (file.size <= 350 * 1024) return file;
     return new Promise((resolve) => {
-      const img = new Image();
+      const img = new window.Image();
       const objUrl = URL.createObjectURL(file);
       img.onload = () => {
         URL.revokeObjectURL(objUrl);
@@ -974,6 +978,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     setUploadingPhoto(true);
     try {
       const optimized = await compressImageForUpload(file);
+
+      // Prefer UploadThing direct upload; fall back to /api/admin/upload if token unset locally
+      try {
+        const uploaded = await startUpload([optimized]);
+        const utUrl = uploaded?.[0]?.ufsUrl || uploaded?.[0]?.url;
+        if (utUrl) {
+          setDishDraft({ ...dishDraft, imageUrl: utUrl });
+          showToast("success", "Dish photo uploaded to UploadThing.");
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+
       const fd = new FormData();
       fd.append("file", optimized);
       const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
@@ -3010,7 +3028,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                       onChange={(e) =>
                         setDishDraft({ ...dishDraft, imageUrl: e.target.value })
                       }
-                      placeholder="/uploads/... or https://..."
+                      placeholder="https://utfs.io/f/... or Upload"
                       className="min-w-0 flex-1 rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-xs text-ivory outline-none focus:border-champagne"
                     />
                     <label className="inline-flex cursor-pointer items-center rounded-[6px] border border-champagne/40 bg-champagne/10 px-3 py-2 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir">
@@ -3029,12 +3047,17 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     </label>
                   </div>
                   {dishDraft.imageUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={dishDraft.imageUrl}
-                      alt="Preview"
-                      className="mt-2 h-20 w-28 rounded-[6px] border border-champagne/25 object-cover"
-                    />
+                    <div className="relative mt-2 h-20 w-28 overflow-hidden rounded-[6px] border border-champagne/25">
+                      <Image
+                        src={dishDraft.imageUrl}
+                        alt="Preview"
+                        fill
+                        sizes="112px"
+                        quality={85}
+                        unoptimized={!isNextImageOptimizable(dishDraft.imageUrl)}
+                        className="object-cover"
+                      />
+                    </div>
                   )}
                 </div>
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { UTApi } from "uploadthing/server";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { saveMediaAsset } from "@/lib/store";
 
@@ -73,6 +74,28 @@ export async function POST(request: Request) {
           message: "Only valid JPEG, PNG, and WebP images are allowed.",
         },
         { status: 400 }
+      );
+    }
+
+    if (process.env.UPLOADTHING_TOKEN?.trim()) {
+      const ext =
+        detectedMime === "image/png"
+          ? "png"
+          : detectedMime === "image/webp"
+            ? "webp"
+            : "jpg";
+      const utapi = new UTApi();
+      const utFile = new File([buffer], `dish-${randomUUID()}.${ext}`, {
+        type: detectedMime,
+      });
+      const uploaded = await utapi.uploadFiles(utFile);
+      if (uploaded.error || !uploaded.data) {
+        console.error("UploadThing upload failed:", uploaded.error);
+        return NextResponse.json({ error: "upload_failed" }, { status: 500 });
+      }
+      return NextResponse.json(
+        { url: uploaded.data.ufsUrl || uploaded.data.url },
+        { status: 201 }
       );
     }
 

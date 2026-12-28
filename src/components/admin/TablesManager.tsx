@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import QRCode from "qrcode";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { TableRecord } from "@/lib/store";
@@ -47,10 +48,12 @@ function QrPreview({ url, code }: { url: string; code: string }) {
   }
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
+    <Image
       src={dataUrl}
       alt={`QR code for table ${code}`}
+      width={160}
+      height={160}
+      unoptimized
       className="h-40 w-40 rounded-[6px] border border-champagne/30 bg-white"
     />
   );
@@ -97,7 +100,7 @@ async function generateTableCardPng(
   ctx.font = "300 26px sans-serif";
   ctx.fillText(table.name.toUpperCase(), canvas.width / 2, 272);
 
-  const img = new Image();
+  const img = new window.Image();
   img.src = qrDataUrl;
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();

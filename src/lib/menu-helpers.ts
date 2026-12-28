@@ -98,6 +98,23 @@ export function normalizeCategory(category: string): MenuGroupKey {
   return "mains";
 }
 
+export function isNextImageOptimizable(src: string): boolean {
+  if (!src) return false;
+  if (src.startsWith("/")) return true;
+  try {
+    const parsed = new URL(src);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "utfs.io" ||
+      host === "lh3.googleusercontent.com" ||
+      host.endsWith(".ufs.sh")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function formatCategoryLabel(category: string): string {
   switch (category) {
     case "all":
