@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { loadOrderMenuItems, loadPreorderMenuItems } from "@/lib/menu";
 import { getStorageMode } from "@/lib/store";
 
 export async function GET(request: Request) {
+  await connection();
   try {
     const { searchParams } = new URL(request.url);
     const onlyPreorder = searchParams.get("preorder") === "1";

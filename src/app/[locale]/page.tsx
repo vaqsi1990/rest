@@ -51,7 +51,7 @@ export default async function HomePage({
 
   return (
     <div className="min-h-screen bg-noir text-ivory">
-      <Navbar />
+      <Navbar hasReviews={publishedReviews.length > 0} />
 
       <main>
         {/* 1. Full-screen hero slider */}

@@ -6,7 +6,7 @@ import { Link, usePathname } from "@/i18n/navigation";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { useReservationModal } from "./ReservationModalProvider";
 
-export function Navbar() {
+export function Navbar({ hasReviews = false }: { hasReviews?: boolean }) {
   const t = useTranslations("Nav");
   const pathname = usePathname();
   const { open, settings } = useReservationModal();
@@ -28,8 +28,10 @@ export function Navbar() {
     { href: "/#story", label: t("story"), active: false },
     { href: "/#experiences", label: t("experiences"), active: false },
     { href: "/menu", label: t("menu"), active: pathname === "/menu" },
-    { href: "/#reviews", label: t("reviews"), active: false },
-  ] as const;
+    ...(hasReviews
+      ? [{ href: "/#reviews", label: t("reviews"), active: false }]
+      : []),
+  ];
 
   return (
     <>

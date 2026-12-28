@@ -410,10 +410,18 @@ export function AdminDashboard({
   }, []);
 
   async function resolveRequest(id: number) {
-    const res = await fetch(`/api/admin/service-requests/${id}`, {
-      method: "PATCH",
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/admin/service-requests/${id}`, {
+        method: "PATCH",
+      });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+      if (!res.ok) {
+        showToast("error", "Could not resolve table alert.");
+        return;
+      }
       callsEtagRef.current = null;
       setServiceRequests((prev) =>
         prev.map((r) =>
@@ -421,6 +429,8 @@ export function AdminDashboard({
         )
       );
       showToast("success", "Table alert resolved.");
+    } catch {
+      showToast("error", "Network error. Could not resolve table alert.");
     }
   }
 
@@ -428,22 +438,36 @@ export function AdminDashboard({
     order: TableOrderRecord,
     method: "cash" | "card"
   ) {
-    const res = await fetch(`/api/admin/orders/${order.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paymentStatus: "PAID", paymentMethod: method }),
-    });
-    if (!res.ok) {
-      showToast("error", "Could not mark order as paid.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentStatus: "PAID", paymentMethod: method }),
+      });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+      if (res.status === 409) {
+        ordersEtagRef.current = null;
+        showToast("error", `Order ${order.orderNumber} is already paid.`);
+        await refreshAll(true);
+        return;
+      }
+      if (!res.ok) {
+        showToast("error", "Could not mark order as paid.");
+        return;
+      }
+      const d = (await res.json()) as { order: TableOrderRecord };
+      ordersEtagRef.current = null;
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? d.order : o)));
+      showToast(
+        "success",
+        `Order ${order.orderNumber} marked PAID (${method.toUpperCase()}).`
+      );
+    } catch {
+      showToast("error", "Network error. Could not mark order as paid.");
     }
-    const d = (await res.json()) as { order: TableOrderRecord };
-    ordersEtagRef.current = null;
-    setOrders((prev) => prev.map((o) => (o.id === order.id ? d.order : o)));
-    showToast(
-      "success",
-      `Order ${order.orderNumber} marked PAID (${method.toUpperCase()}).`
-    );
   }
 
   function printGuestBill(order: TableOrderRecord) {
@@ -956,8 +980,13 @@ export function AdminDashboard({
       }
       const data = (await res.json().catch(() => null)) as {
         settings?: RestaurantSettingsRecord;
+        error?: string;
       } | null;
       if (!res.ok || !data?.settings) {
+        if (data?.error === "invalid_hours_range") {
+          showToast("error", "Opening hour must be earlier than closing hour.");
+          return;
+        }
         showToast("error", "Please check all settings fields.");
         return;
       }
@@ -1041,6 +1070,8 @@ export function AdminDashboard({
       }
       setDishDraft((prev) => (prev ? { ...prev, imageUrl: d.url! } : prev));
       showToast("success", "Dish photo uploaded.");
+    } catch {
+      showToast("error", "Photo upload failed.");
     } finally {
       setUploadingPhoto(false);
     }
@@ -1057,12 +1088,18 @@ export function AdminDashboard({
           chatId: settings.telegramChatId,
         }),
       });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const d = (await res.json().catch(() => null)) as { message?: string } | null;
       if (!res.ok) {
         showToast("error", d?.message ?? "Telegram test failed.");
         return;
       }
       showToast("success", "Test Telegram alert sent!");
+    } catch {
+      showToast("error", "Could not test Telegram.");
     } finally {
       setTestingTelegram(false);
     }
@@ -2723,6 +2760,7 @@ export function AdminDashboard({
               hasCustomAdminPassword={settings.hasCustomAdminPassword}
               hasCustomKitchenPassword={settings.hasCustomKitchenPassword}
               onToast={showToast}
+              onUnauthorized={() => router.refresh()}
               onUpdated={(a, k) =>
                 setSettings((prev) => ({
                   ...prev,
@@ -2734,7 +2772,10 @@ export function AdminDashboard({
               }
             />
 
-            <WaitersManager onToast={showToast} />
+            <WaitersManager
+              onToast={showToast}
+              onUnauthorized={() => router.refresh()}
+            />
           </div>
         )}
       </main>

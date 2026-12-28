@@ -83,6 +83,7 @@ export type OrderTimingInput = {
   preparingAt: string | null;
   readyAt: string | null;
   servedAt: string | null;
+  cancelledAt?: string | null;
 };
 
 export type OrderDelayInfo = {
@@ -113,9 +114,8 @@ export function getOrderDelayInfo(
         : null
     : null;
 
-  const endMs = order.servedAt
-    ? new Date(order.servedAt).getTime()
-    : nowMs;
+  const terminalIso = order.servedAt ?? order.cancelledAt ?? null;
+  const endMs = terminalIso ? new Date(terminalIso).getTime() : nowMs;
   const totalMinutes = diffMinutes(order.createdAt, endMs);
 
   if (status === "SERVED" || status === "CANCELLED") {

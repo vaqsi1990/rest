@@ -6,8 +6,10 @@ import type { WaiterAccountRecord } from "@/lib/store";
 
 export function WaitersManager({
   onToast,
+  onUnauthorized,
 }: {
   onToast: (type: "success" | "error", msg: string) => void;
+  onUnauthorized: () => void;
 }) {
   const [locale] = useStaffLocale();
   const [waiters, setWaiters] = useState<WaiterAccountRecord[]>([]);
@@ -25,9 +27,18 @@ export function WaitersManager({
   async function loadWaiters() {
     try {
       const res = await fetch("/api/admin/waiters", { cache: "no-store" });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       if (!res.ok) return;
       const d = (await res.json()) as { waiters?: WaiterAccountRecord[] };
       if (d.waiters) setWaiters(d.waiters);
+    } catch {
+      onToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setLoading(false);
     }
@@ -36,6 +47,7 @@ export function WaitersManager({
   useEffect(() => {
     const t = window.setTimeout(() => void loadWaiters(), 0);
     return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleCreate(e: FormEvent) {
@@ -47,6 +59,10 @@ export function WaitersManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, fullName, password, isActive: true }),
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const d = (await res.json().catch(() => null)) as {
         waiter?: WaiterAccountRecord;
         message?: string;
@@ -75,86 +91,113 @@ export function WaitersManager({
           `მიმტანი „${d.waiter.fullName}“ შეიქმნა.`
         )
       );
+    } catch {
+      onToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setSaving(false);
     }
   }
 
   async function handleToggleActive(w: WaiterAccountRecord) {
-    const res = await fetch(`/api/admin/waiters/${w.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !w.isActive }),
-    });
-    const d = (await res.json().catch(() => null)) as {
-      waiter?: WaiterAccountRecord;
-      message?: string;
-    } | null;
-    if (!res.ok || !d?.waiter) {
+    try {
+      const res = await fetch(`/api/admin/waiters/${w.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: !w.isActive }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const d = (await res.json().catch(() => null)) as {
+        waiter?: WaiterAccountRecord;
+        message?: string;
+      } | null;
+      if (!res.ok || !d?.waiter) {
+        onToast(
+          "error",
+          d?.message ??
+            tx(
+              locale,
+              "Could not update waiter status.",
+              "მიმტანის სტატუსის განახლება ვერ მოხერხდა."
+            )
+        );
+        return;
+      }
+      setWaiters((prev) => prev.map((x) => (x.id === w.id ? d.waiter! : x)));
+      onToast(
+        "success",
+        d.waiter.isActive
+          ? tx(locale, `${w.fullName} activated.`, `${w.fullName} გააქტიურდა.`)
+          : tx(
+              locale,
+              `${w.fullName} deactivated (sessions revoked).`,
+              `${w.fullName} გაითიშა (სესიები გაუქმდა).`
+            )
+      );
+    } catch {
       onToast(
         "error",
-        d?.message ??
-          tx(
-            locale,
-            "Could not update waiter status.",
-            "მიმტანის სტატუსის განახლება ვერ მოხერხდა."
-          )
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
-      return;
     }
-    setWaiters((prev) => prev.map((x) => (x.id === w.id ? d.waiter! : x)));
-    onToast(
-      "success",
-      d.waiter.isActive
-        ? tx(locale, `${w.fullName} activated.`, `${w.fullName} გააქტიურდა.`)
-        : tx(
-            locale,
-            `${w.fullName} deactivated (sessions revoked).`,
-            `${w.fullName} გაითიშა (სესიები გაუქმდა).`
-          )
-    );
   }
 
   async function handleSaveEdit(e: FormEvent, id: number) {
     e.preventDefault();
-    const res = await fetch(`/api/admin/waiters/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fullName: editName,
-        ...(editPassword ? { password: editPassword } : {}),
-      }),
-    });
-    const d = (await res.json().catch(() => null)) as {
-      waiter?: WaiterAccountRecord;
-      message?: string;
-    } | null;
-    if (!res.ok || !d?.waiter) {
+    try {
+      const res = await fetch(`/api/admin/waiters/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: editName,
+          ...(editPassword ? { password: editPassword } : {}),
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const d = (await res.json().catch(() => null)) as {
+        waiter?: WaiterAccountRecord;
+        message?: string;
+      } | null;
+      if (!res.ok || !d?.waiter) {
+        onToast(
+          "error",
+          d?.message ??
+            tx(
+              locale,
+              "Could not update waiter account.",
+              "მიმტანის განახლება ვერ მოხერხდა."
+            )
+        );
+        return;
+      }
+      setWaiters((prev) => prev.map((x) => (x.id === id ? d.waiter! : x)));
+      setEditingId(null);
+      setEditName("");
+      setEditPassword("");
+      onToast(
+        "success",
+        editPassword
+          ? tx(
+              locale,
+              "Waiter updated & password reset (old sessions signed out).",
+              "მიმტანი განახლდა და პაროლი შეიცვალა (ძველი სესიები დაიხურა)."
+            )
+          : tx(locale, "Waiter updated.", "მიმტანი განახლდა.")
+      );
+    } catch {
       onToast(
         "error",
-        d?.message ??
-          tx(
-            locale,
-            "Could not update waiter account.",
-            "მიმტანის განახლება ვერ მოხერხდა."
-          )
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
-      return;
     }
-    setWaiters((prev) => prev.map((x) => (x.id === id ? d.waiter! : x)));
-    setEditingId(null);
-    setEditName("");
-    setEditPassword("");
-    onToast(
-      "success",
-      editPassword
-        ? tx(
-            locale,
-            "Waiter updated & password reset (old sessions signed out).",
-            "მიმტანი განახლდა და პაროლი შეიცვალა (ძველი სესიები დაიხურა)."
-          )
-        : tx(locale, "Waiter updated.", "მიმტანი განახლდა.")
-    );
   }
 
   async function handleDelete(w: WaiterAccountRecord) {
@@ -169,29 +212,40 @@ export function WaitersManager({
     ) {
       return;
     }
-    const res = await fetch(`/api/admin/waiters/${w.id}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/admin/waiters/${w.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        onToast(
+          "error",
+          tx(
+            locale,
+            "Could not delete waiter account.",
+            "მიმტანის წაშლა ვერ მოხერხდა."
+          )
+        );
+        return;
+      }
+      setWaiters((prev) => prev.filter((x) => x.id !== w.id));
       onToast(
-        "error",
+        "success",
         tx(
           locale,
-          "Could not delete waiter account.",
-          "მიმტანის წაშლა ვერ მოხერხდა."
+          `Waiter "${w.fullName}" deleted.`,
+          `მიმტანი „${w.fullName}“ წაიშალა.`
         )
       );
-      return;
+    } catch {
+      onToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     }
-    setWaiters((prev) => prev.filter((x) => x.id !== w.id));
-    onToast(
-      "success",
-      tx(
-        locale,
-        `Waiter "${w.fullName}" deleted.`,
-        `მიმტანი „${w.fullName}“ წაიშალა.`
-      )
-    );
   }
 
   return (

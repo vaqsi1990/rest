@@ -17,38 +17,45 @@ export function ReviewsManager({
   const [locale] = useStaffLocale();
 
   async function togglePublish(review: GuestReviewRecord) {
-    const res = await fetch(`/api/admin/reviews/${review.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isPublished: !review.isPublished }),
-    });
-    if (res.status === 401) {
-      onUnauthorized();
-      return;
-    }
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPublished: !review.isPublished }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        onToast(
+          "error",
+          tx(locale, "Could not update review.", "შეფასების განახლება ვერ მოხერხდა.")
+        );
+        return;
+      }
+      const d = (await res.json()) as { review: GuestReviewRecord };
+      onReviewsChange(reviews.map((r) => (r.id === review.id ? d.review : r)));
+      onToast(
+        "success",
+        d.review.isPublished
+          ? tx(
+              locale,
+              "Review published to homepage.",
+              "შეფასება გამოქვეყნდა მთავარ გვერდზე."
+            )
+          : tx(
+              locale,
+              "Review hidden from homepage.",
+              "შეფასება დაიმალა მთავარი გვერდიდან."
+            )
+      );
+    } catch {
       onToast(
         "error",
-        tx(locale, "Could not update review.", "შეფასების განახლება ვერ მოხერხდა.")
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
-      return;
     }
-    const d = (await res.json()) as { review: GuestReviewRecord };
-    onReviewsChange(reviews.map((r) => (r.id === review.id ? d.review : r)));
-    onToast(
-      "success",
-      d.review.isPublished
-        ? tx(
-            locale,
-            "Review published to homepage.",
-            "შეფასება გამოქვეყნდა მთავარ გვერდზე."
-          )
-        : tx(
-            locale,
-            "Review hidden from homepage.",
-            "შეფასება დაიმალა მთავარი გვერდიდან."
-          )
-    );
   }
 
   async function handleDelete(review: GuestReviewRecord) {
@@ -62,22 +69,29 @@ export function ReviewsManager({
       )
     )
       return;
-    const res = await fetch(`/api/admin/reviews/${review.id}`, {
-      method: "DELETE",
-    });
-    if (res.status === 401) {
-      onUnauthorized();
-      return;
-    }
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        onToast(
+          "error",
+          tx(locale, "Could not delete review.", "შეფასების წაშლა ვერ მოხერხდა.")
+        );
+        return;
+      }
+      onReviewsChange(reviews.filter((r) => r.id !== review.id));
+      onToast("success", tx(locale, "Review deleted.", "შეფასება წაიშალა."));
+    } catch {
       onToast(
         "error",
-        tx(locale, "Could not delete review.", "შეფასების წაშლა ვერ მოხერხდა.")
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
-      return;
     }
-    onReviewsChange(reviews.filter((r) => r.id !== review.id));
-    onToast("success", tx(locale, "Review deleted.", "შეფასება წაიშალა."));
   }
 
   if (reviews.length === 0) {

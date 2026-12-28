@@ -259,28 +259,47 @@ export function TablesManager({
   }
 
   async function handleCloseTab(table: TableRecord, method: "cash" | "card") {
-    const res = await fetch(`/api/admin/tables/${table.id}/close-tab`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paymentMethod: method }),
-    });
-    if (res.status === 401) {
-      onUnauthorized();
+    const label =
+      method === "card"
+        ? tx(locale, "CARD", "ბარათი")
+        : tx(locale, "CASH", "ნაღდი");
+    if (
+      !window.confirm(
+        tx(
+          locale,
+          `Close all unpaid orders for Table ${table.code} as PAID (${label})?`,
+          `დავხუროთ მაგიდა ${table.code}-ის ყველა გადაუხდელი შეკვეთა (${label})?`
+        )
+      )
+    ) {
       return;
     }
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/admin/tables/${table.id}/close-tab`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentMethod: method }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        onToast("error", "Could not close table tab.");
+        return;
+      }
+      const d = (await res.json()) as { closedOrders: number };
+      if (d.closedOrders === 0) {
+        onToast("success", `Table ${table.code} has no unpaid orders.`);
+      } else {
+        onToast(
+          "success",
+          `Closed ${d.closedOrders} order(s) for Table ${table.code} (${method.toUpperCase()}).`
+        );
+        onTabClosed();
+      }
+    } catch {
       onToast("error", "Could not close table tab.");
-      return;
-    }
-    const d = (await res.json()) as { closedOrders: number };
-    if (d.closedOrders === 0) {
-      onToast("success", `Table ${table.code} has no unpaid orders.`);
-    } else {
-      onToast(
-        "success",
-        `Closed ${d.closedOrders} order(s) for Table ${table.code} (${method.toUpperCase()}).`
-      );
-      onTabClosed();
     }
   }
 

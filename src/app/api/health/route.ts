@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured } from "@/db";
 
 export async function GET() {
+  await connection();
   if (!isDatabaseConfigured()) {
     return NextResponse.json({
       ok: true,

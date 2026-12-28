@@ -253,6 +253,11 @@ export function KitchenDisplay({
             : tx(locale, `${label} marked SOLD OUT (86)`, `${label} — ამოიწურა (86)`)
         );
       }
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setTogglingMenuId(null);
     }
@@ -303,6 +308,11 @@ export function KitchenDisplay({
       showToast(
         "success",
         `${order.tableCode} (${order.orderNumber}) → ${staffOrderStatusLabel(locale, toStatus)}`
+      );
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
     } finally {
       setUpdatingId(null);

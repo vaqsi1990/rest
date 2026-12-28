@@ -8,11 +8,13 @@ export function PasswordManager({
   hasCustomKitchenPassword,
   onToast,
   onUpdated,
+  onUnauthorized,
 }: {
   hasCustomAdminPassword: boolean;
   hasCustomKitchenPassword: boolean;
   onToast: (type: "success" | "error", msg: string) => void;
   onUpdated: (adminUpdated: boolean, kitchenUpdated: boolean) => void;
+  onUnauthorized: () => void;
 }) {
   const [locale] = useStaffLocale();
   const [currentAdminPassword, setCurrentAdminPassword] = useState("");
@@ -34,10 +36,15 @@ export function PasswordManager({
         }),
       });
       const d = (await res.json().catch(() => null)) as {
+        error?: string;
         message?: string;
         updatedAdmin?: boolean;
         updatedKitchen?: boolean;
       } | null;
+      if (res.status === 401 && d?.error === "unauthorized") {
+        onUnauthorized();
+        return;
+      }
       if (!res.ok) {
         onToast(
           "error",
@@ -61,6 +68,11 @@ export function PasswordManager({
           "Passwords updated securely.",
           "პაროლები უსაფრთხოდ განახლდა."
         )
+      );
+    } catch {
+      onToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
       );
     } finally {
       setSaving(false);

@@ -23,17 +23,19 @@ const jost = Jost({
 });
 
 const notoSansGeorgian = Noto_Sans_Georgian({
-  subsets: ["georgian", "latin"],
+  subsets: ["georgian"],
   weight: ["300", "400", "500", "600"],
   variable: "--font-noto-georgian",
   display: "swap",
+  preload: false,
 });
 
 const notoSerifGeorgian = Noto_Serif_Georgian({
-  subsets: ["georgian", "latin"],
+  subsets: ["georgian"],
   weight: ["300", "400", "500", "600"],
   variable: "--font-noto-serif-georgian",
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {

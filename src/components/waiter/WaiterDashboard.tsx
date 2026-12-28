@@ -352,6 +352,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }
@@ -401,6 +406,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }
@@ -460,6 +470,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }
@@ -520,6 +535,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }
@@ -550,6 +570,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }
@@ -603,6 +628,11 @@ export function WaiterDashboard({
       );
       etagRef.current = null;
       await syncOverview(true);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setBusyKey(null);
     }

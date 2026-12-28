@@ -17,6 +17,7 @@ import {
   getPublicSettings,
   GROUP_ORDER,
   loadMenuItems,
+  loadPublishedReviews,
   normalizeCategory,
   pickLocalizedText,
   pickVariantLabel,
@@ -63,13 +64,15 @@ export default async function MenuPage({
   setRequestLocale(locale);
   const appLocale = locale as AppLocale;
 
-  const [tMenu, tCat, tDiet, { items }, settings] = await Promise.all([
-    getTranslations("Menu"),
-    getTranslations("Categories"),
-    getTranslations("Dietary"),
-    loadMenuItems(),
-    getPublicSettings(),
-  ]);
+  const [tMenu, tCat, tDiet, { items }, settings, publishedReviews] =
+    await Promise.all([
+      getTranslations("Menu"),
+      getTranslations("Categories"),
+      getTranslations("Dietary"),
+      loadMenuItems(),
+      getPublicSettings(),
+      loadPublishedReviews(),
+    ]);
 
   const buckets: Record<MenuGroupKey, LocalizedMenuItem[]> = {
     starters: [],
@@ -92,7 +95,7 @@ export default async function MenuPage({
 
   return (
     <div className="min-h-screen bg-noir text-ivory">
-      <Navbar />
+      <Navbar hasReviews={publishedReviews.length > 0} />
 
       <main>
         {/* 1. Hero banner */}

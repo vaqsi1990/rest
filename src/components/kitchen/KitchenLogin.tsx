@@ -27,6 +27,17 @@ export function KitchenLogin() {
         body: JSON.stringify({ staffName, password }),
       });
 
+      if (response.status === 429) {
+        setError(
+          tx(
+            locale,
+            "Too many sign-in attempts. Please wait a few minutes.",
+            "ზედმეტად ბევრი მცდელობა. გთხოვთ მოიცადოთ რამდენიმე წუთი."
+          )
+        );
+        return;
+      }
+
       if (response.status === 400) {
         setError(
           tx(
