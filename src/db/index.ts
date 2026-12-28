@@ -1,9 +1,16 @@
-import { neon } from "@neondatabase/serverless";
+import { neon, Pool } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import {
+  drizzle as drizzleServerless,
+  type NeonDatabase,
+} from "drizzle-orm/neon-serverless";
 import * as schema from "./schema";
 
 let cachedDb: NeonHttpDatabase<typeof schema> | null = null;
 let cachedUrl: string | null = null;
+
+let cachedTxDb: NeonDatabase<typeof schema> | null = null;
+let cachedTxUrl: string | null = null;
 
 export function isDatabaseConfigured(): boolean {
   const url = process.env.DATABASE_URL?.trim();
@@ -33,4 +40,17 @@ export function getDb(): NeonHttpDatabase<typeof schema> | null {
     cachedUrl = url;
   }
   return cachedDb;
+}
+
+export function getTxDb(): NeonDatabase<typeof schema> | null {
+  if (!isDatabaseConfigured()) {
+    return null;
+  }
+  const url = process.env.DATABASE_URL!.trim();
+  if (!cachedTxDb || cachedTxUrl !== url) {
+    const pool = new Pool({ connectionString: url });
+    cachedTxDb = drizzleServerless({ client: pool, schema });
+    cachedTxUrl = url;
+  }
+  return cachedTxDb;
 }

@@ -7,6 +7,7 @@ import { Ornament } from "@/components/Ornament";
 
 export function KitchenLogin() {
   const router = useRouter();
+  const [staffName, setStaffName] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,8 +21,13 @@ export function KitchenLogin() {
       const response = await fetch("/api/kitchen/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ staffName, password }),
       });
+
+      if (response.status === 400) {
+        setError("Please enter a valid name (at least 2 characters).");
+        return;
+      }
 
       if (response.status === 401) {
         setError("Incorrect kitchen password. Please try again.");
@@ -53,11 +59,29 @@ export function KitchenLogin() {
           </h1>
           <Ornament className="mt-5" />
           <p className="mt-5 text-[15px] font-light text-ivory/75">
-            Enter your kitchen or admin password to view live table orders.
+            Enter your name and kitchen password to manage live table orders.
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-8 space-y-6">
+        <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+          <div>
+            <label
+              htmlFor="kitchen-staff-name"
+              className="mb-2 block text-xs uppercase tracking-[0.2em] text-champagne"
+            >
+              Staff Name (optional)
+            </label>
+            <input
+              id="kitchen-staff-name"
+              type="text"
+              autoFocus
+              value={staffName}
+              onChange={(e) => setStaffName(e.target.value)}
+              placeholder="e.g., Chef Nino"
+              className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-3 text-base font-light text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
+            />
+          </div>
+
           <div>
             <label
               htmlFor="kitchen-password"
@@ -69,7 +93,6 @@ export function KitchenLogin() {
               id="kitchen-password"
               type="password"
               required
-              autoFocus
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
@@ -95,6 +118,7 @@ export function KitchenLogin() {
         <div className="mt-8 border-t border-champagne/15 pt-6 text-center">
           <Link
             href="/"
+            prefetch={false}
             className="text-xs uppercase tracking-[0.22em] text-ivory-dim hover:text-champagne-light"
           >
             ← Back to Website

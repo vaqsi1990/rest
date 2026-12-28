@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { requireKitchenApi } from "@/lib/admin-auth";
+import { getKitchenSession } from "@/lib/admin-auth";
 import { getStorageMode, listTableOrders } from "@/lib/store";
 
 export async function GET() {
-  const denied = await requireKitchenApi();
-  if (denied) return denied;
+  const session = await getKitchenSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
 
   const orders = await listTableOrders();
-  return NextResponse.json({ orders, storage: getStorageMode() });
+  return NextResponse.json({
+    orders,
+    staff: session,
+    storage: getStorageMode(),
+  });
 }

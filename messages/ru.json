@@ -223,6 +223,7 @@
     "backHome": "На главную",
     "status": {
       "new": "Новый",
+      "accepted": "Принят",
       "preparing": "Готовится",
       "ready": "Готов",
       "served": "Подан",

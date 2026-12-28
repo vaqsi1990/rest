@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getDb, isDatabaseConfigured } from "@/db";
+import { getDb, getTxDb, isDatabaseConfigured } from "@/db";
 import { sampleMenuItems } from "@/db/sample-data";
 import {
   adminSessions,
@@ -13,9 +13,9 @@ import {
   restaurantTables,
   tableOrderItems,
   tableOrders,
+  tableOrderStatusHistory,
   type MenuCategory,
   type MenuItem,
-  type OrderStatus,
   type Reservation,
   type ReservationItem,
   type ReservationStatus,
@@ -23,9 +23,22 @@ import {
   type RestaurantTable,
   type TableOrder,
   type TableOrderItem,
+  type TableOrderStatusHistory,
 } from "@/db/schema";
+import { emitOrderEvent } from "./order-events";
+import {
+  canRolePerformTransition,
+  normalizeOrderStatus,
+  type OrderStatus,
+  type StaffRole,
+} from "./order-workflow";
 
 export type StorageMode = "neon" | "local";
+
+export type StaffSession = {
+  role: StaffRole;
+  staffName: string;
+};
 
 export type MenuItemRecord = {
   id: number;
@@ -126,6 +139,17 @@ export type TableOrderItemInput = {
   quantity: number;
 };
 
+export type OrderStatusHistoryRecord = {
+  id: number;
+  orderId: number;
+  fromStatus: string | null;
+  toStatus: string;
+  changedByName: string;
+  changedByRole: string;
+  note: string | null;
+  createdAt: string;
+};
+
 export type TableOrderRecord = {
   id: number;
   orderNumber: string;
@@ -135,9 +159,18 @@ export type TableOrderRecord = {
   guestName: string | null;
   notes: string | null;
   locale: string;
-  status: OrderStatus | string;
+  status: OrderStatus;
+  version: number;
   totalGel: string;
+  acceptedAt: string | null;
+  preparingAt: string | null;
+  readyAt: string | null;
+  servedAt: string | null;
+  cancelledAt: string | null;
+  servedBy: string | null;
+  servedByRole: string | null;
   items: TableOrderItemRecord[];
+  history: OrderStatusHistoryRecord[];
   createdAt: string;
   updatedAt: string;
 };
@@ -149,7 +182,6 @@ export type TableOrderInput = {
   guestName: string | null;
   notes: string | null;
   locale: string;
-  status?: OrderStatus;
   items: TableOrderItemInput[];
 };
 
@@ -213,8 +245,38 @@ export class DuplicateTableCodeError extends Error {
   }
 }
 
+export class InvalidTransitionError extends Error {
+  constructor(from: OrderStatus, to: OrderStatus) {
+    super(`Cannot transition order from ${from} to ${to}.`);
+    this.name = "InvalidTransitionError";
+  }
+}
+
+export class ForbiddenRoleError extends Error {
+  constructor(role: StaffRole, from: OrderStatus, to: OrderStatus) {
+    super(`Role "${role}" is not allowed to transition ${from} to ${to}.`);
+    this.name = "ForbiddenRoleError";
+  }
+}
+
+export class OrderConflictError extends Error {
+  constructor() {
+    super("Order was already updated by another staff member. Refreshing.");
+    this.name = "OrderConflictError";
+  }
+}
+
+export class CompletedOrderDeleteError extends Error {
+  constructor() {
+    super("Completed (SERVED) orders cannot be deleted.");
+    this.name = "CompletedOrderDeleteError";
+  }
+}
+
 type LocalSessionEntry = {
   tokenHash: string;
+  role: StaffRole;
+  staffName: string;
   createdAt: string;
   expiresAt: string;
 };
@@ -226,6 +288,7 @@ type LocalStoreData = {
   nextTableId: number;
   nextOrderId: number;
   nextOrderItemId: number;
+  nextHistoryId: number;
   menuItems: MenuItemRecord[];
   reservations: ReservationRecord[];
   tables: TableRecord[];
@@ -241,12 +304,17 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function toIsoOrNull(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  return val instanceof Date ? val.toISOString() : String(val);
+}
+
 export function generateQrToken(): string {
   return randomBytes(12).toString("hex");
 }
 
 export function generateOrderNumber(): string {
-  const num = randomBytes(2).readUInt16BE(0) % 9000 + 1000;
+  const num = (randomBytes(2).readUInt16BE(0) % 9000) + 1000;
   const suffix = randomBytes(1).toString("hex").toUpperCase();
   return `ORD-${num}${suffix}`;
 }
@@ -320,6 +388,7 @@ function createInitialLocalStore(): LocalStoreData {
     nextTableId: defaultTables.length + 1,
     nextOrderId: 1,
     nextOrderItemId: 1,
+    nextHistoryId: 1,
     menuItems: items,
     reservations: [],
     tables: defaultTables,
@@ -363,6 +432,8 @@ async function readLocalStore(): Promise<LocalStoreData> {
         typeof parsed.nextOrderId === "number" ? parsed.nextOrderId : 1,
       nextOrderItemId:
         typeof parsed.nextOrderItemId === "number" ? parsed.nextOrderItemId : 1,
+      nextHistoryId:
+        typeof parsed.nextHistoryId === "number" ? parsed.nextHistoryId : 1,
       menuItems: Array.isArray(parsed.menuItems)
         ? parsed.menuItems.map((item) => ({
             ...item,
@@ -372,20 +443,27 @@ async function readLocalStore(): Promise<LocalStoreData> {
       reservations: Array.isArray(parsed.reservations)
         ? parsed.reservations.map((r) => {
             const items = Array.isArray(r.items) ? r.items : [];
-            return {
-              ...r,
-              items,
-              totalGel: computeItemsTotal(items),
-            };
+            return { ...r, items, totalGel: computeItemsTotal(items) };
           })
         : [],
       tables: Array.isArray(parsed.tables) ? parsed.tables : initial.tables,
       tableOrders: Array.isArray(parsed.tableOrders)
         ? parsed.tableOrders.map((o) => {
             const items = Array.isArray(o.items) ? o.items : [];
+            const history = Array.isArray(o.history) ? o.history : [];
             return {
               ...o,
+              status: normalizeOrderStatus(o.status),
+              version: typeof o.version === "number" ? o.version : 1,
+              acceptedAt: o.acceptedAt ?? null,
+              preparingAt: o.preparingAt ?? null,
+              readyAt: o.readyAt ?? null,
+              servedAt: o.servedAt ?? null,
+              cancelledAt: o.cancelledAt ?? null,
+              servedBy: o.servedBy ?? null,
+              servedByRole: o.servedByRole ?? null,
               items,
+              history,
               totalGel: computeItemsTotal(items),
             };
           })
@@ -394,7 +472,11 @@ async function readLocalStore(): Promise<LocalStoreData> {
         ? { ...getDefaultSettings(), ...parsed.settings }
         : getDefaultSettings(),
       adminSessions: Array.isArray(parsed.adminSessions)
-        ? parsed.adminSessions
+        ? parsed.adminSessions.map((s) => ({
+            ...s,
+            role: s.role ?? "admin",
+            staffName: s.staffName ?? "Administrator",
+          }))
         : [],
     };
   } catch {
@@ -425,14 +507,8 @@ function serializeMenuItem(row: MenuItem): MenuItemRecord {
     descriptionKa: row.descriptionKa,
     descriptionRu: row.descriptionRu,
     descriptionEn: row.descriptionEn,
-    createdAt:
-      row.createdAt instanceof Date
-        ? row.createdAt.toISOString()
-        : String(row.createdAt),
-    updatedAt:
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : String(row.updatedAt),
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
   };
 }
 
@@ -468,14 +544,8 @@ function serializeReservation(
     internalNotes: row.internalNotes ?? null,
     items,
     totalGel: computeItemsTotal(items),
-    createdAt:
-      row.createdAt instanceof Date
-        ? row.createdAt.toISOString()
-        : String(row.createdAt),
-    updatedAt:
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : String(row.updatedAt),
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
   };
 }
 
@@ -487,14 +557,8 @@ function serializeTable(row: RestaurantTable): TableRecord {
     seats: row.seats,
     qrToken: row.qrToken,
     isActive: row.isActive,
-    createdAt:
-      row.createdAt instanceof Date
-        ? row.createdAt.toISOString()
-        : String(row.createdAt),
-    updatedAt:
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : String(row.updatedAt),
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
   };
 }
 
@@ -512,9 +576,25 @@ function serializeTableOrderItem(row: TableOrderItem): TableOrderItemRecord {
   };
 }
 
+function serializeHistory(
+  row: TableOrderStatusHistory
+): OrderStatusHistoryRecord {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    fromStatus: row.fromStatus ?? null,
+    toStatus: normalizeOrderStatus(row.toStatus),
+    changedByName: row.changedByName,
+    changedByRole: row.changedByRole,
+    note: row.note ?? null,
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+  };
+}
+
 function serializeTableOrder(
   row: TableOrder,
-  items: TableOrderItemRecord[]
+  items: TableOrderItemRecord[],
+  history: OrderStatusHistoryRecord[]
 ): TableOrderRecord {
   return {
     id: row.id,
@@ -525,17 +605,20 @@ function serializeTableOrder(
     guestName: row.guestName ?? null,
     notes: row.notes ?? null,
     locale: row.locale,
-    status: row.status,
+    status: normalizeOrderStatus(row.status),
+    version: row.version,
     totalGel: String(row.totalGel),
+    acceptedAt: toIsoOrNull(row.acceptedAt),
+    preparingAt: toIsoOrNull(row.preparingAt),
+    readyAt: toIsoOrNull(row.readyAt),
+    servedAt: toIsoOrNull(row.servedAt),
+    cancelledAt: toIsoOrNull(row.cancelledAt),
+    servedBy: row.servedBy ?? null,
+    servedByRole: row.servedByRole ?? null,
     items,
-    createdAt:
-      row.createdAt instanceof Date
-        ? row.createdAt.toISOString()
-        : String(row.createdAt),
-    updatedAt:
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : String(row.updatedAt),
+    history,
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
   };
 }
 
@@ -553,10 +636,7 @@ function serializeSettings(row: RestaurantSettings): RestaurantSettingsRecord {
     hoursRu: row.hoursRu,
     maxPartySize: row.maxPartySize,
     reservationsOpen: row.reservationsOpen,
-    updatedAt:
-      row.updatedAt instanceof Date
-        ? row.updatedAt.toISOString()
-        : String(row.updatedAt),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
   };
 }
 
@@ -618,21 +698,15 @@ export async function createMenuItem(
   input: MenuItemInput
 ): Promise<MenuItemRecord> {
   const db = getDb();
-
   if (db) {
     try {
       const [created] = await db
         .insert(menuItems)
-        .values({
-          ...input,
-          updatedAt: new Date(),
-        })
+        .values({ ...input, updatedAt: new Date() })
         .returning();
       return serializeMenuItem(created);
     } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new DuplicateSlugError(input.slug);
-      }
+      if (isPgUniqueViolation(error)) throw new DuplicateSlugError(input.slug);
       throw error;
     }
   }
@@ -644,12 +718,11 @@ export async function createMenuItem(
     }
     const ts = nowIso();
     const record: MenuItemRecord = {
-      id: local.nextMenuId,
+      id: local.nextMenuId++,
       ...input,
       createdAt: ts,
       updatedAt: ts,
     };
-    local.nextMenuId += 1;
     local.menuItems.push(record);
     await writeLocalStore(local);
     return record;
@@ -661,22 +734,17 @@ export async function updateMenuItem(
   input: Partial<MenuItemInput>
 ): Promise<MenuItemRecord | null> {
   const db = getDb();
-
   if (db) {
     try {
       const [updated] = await db
         .update(menuItems)
-        .set({
-          ...input,
-          updatedAt: new Date(),
-        })
+        .set({ ...input, updatedAt: new Date() })
         .where(eq(menuItems.id, id))
         .returning();
       return updated ? serializeMenuItem(updated) : null;
     } catch (error) {
-      if (isPgUniqueViolation(error)) {
+      if (isPgUniqueViolation(error))
         throw new DuplicateSlugError(input.slug ?? "");
-      }
       throw error;
     }
   }
@@ -685,7 +753,6 @@ export async function updateMenuItem(
     const local = await readLocalStore();
     const idx = local.menuItems.findIndex((item) => item.id === id);
     if (idx === -1) return null;
-
     if (
       input.slug &&
       local.menuItems.some(
@@ -694,7 +761,6 @@ export async function updateMenuItem(
     ) {
       throw new DuplicateSlugError(input.slug);
     }
-
     const updated: MenuItemRecord = {
       ...local.menuItems[idx],
       ...input,
@@ -708,7 +774,6 @@ export async function updateMenuItem(
 
 export async function deleteMenuItem(id: number): Promise<boolean> {
   const db = getDb();
-
   if (db) {
     const deleted = await db
       .delete(menuItems)
@@ -733,7 +798,6 @@ export async function deleteMenuItem(id: number): Promise<boolean> {
 
 export async function listReservations(): Promise<ReservationRecord[]> {
   const db = getDb();
-
   if (db) {
     const [resRows, itemRows] = await Promise.all([
       db
@@ -756,12 +820,11 @@ export async function listReservations(): Promise<ReservationRecord[]> {
   }
 
   const local = await readLocalStore();
-  return [...local.reservations].sort((a, b) => {
-    if (a.createdAt !== b.createdAt) {
-      return b.createdAt.localeCompare(a.createdAt);
-    }
-    return b.id - a.id;
-  });
+  return [...local.reservations].sort((a, b) =>
+    a.createdAt !== b.createdAt
+      ? b.createdAt.localeCompare(a.createdAt)
+      : b.id - a.id
+  );
 }
 
 export async function createReservation(
@@ -798,38 +861,24 @@ export async function createReservation(
         .values(
           itemInputs.map((item) => ({
             reservationId: created.id,
-            menuItemId: item.menuItemId,
-            slug: item.slug,
-            itemNameEn: item.itemNameEn,
-            itemNameKa: item.itemNameKa,
-            itemNameRu: item.itemNameRu,
-            unitPriceGel: item.unitPriceGel,
-            quantity: item.quantity,
+            ...item,
           }))
         )
         .returning();
       savedItems = insertedItems.map(serializeReservationItem);
     }
-
     return serializeReservation(created, savedItems);
   }
 
   return withLocalLock(async () => {
     const local = await readLocalStore();
     const ts = nowIso();
-    const reservationId = local.nextReservationId;
-    local.nextReservationId += 1;
-
-    const savedItems: ReservationItemRecord[] = itemInputs.map((item) => {
-      const id = local.nextReservationItemId;
-      local.nextReservationItemId += 1;
-      return {
-        id,
-        reservationId,
-        ...item,
-      };
-    });
-
+    const reservationId = local.nextReservationId++;
+    const savedItems: ReservationItemRecord[] = itemInputs.map((item) => ({
+      id: local.nextReservationItemId++,
+      reservationId,
+      ...item,
+    }));
     const record: ReservationRecord = {
       id: reservationId,
       guestName: input.guestName,
@@ -858,25 +907,18 @@ export async function updateReservation(
   input: Partial<Omit<ReservationInput, "items">>
 ): Promise<ReservationRecord | null> {
   const db = getDb();
-
   if (db) {
     const [updated] = await db
       .update(reservations)
-      .set({
-        ...input,
-        updatedAt: new Date(),
-      })
+      .set({ ...input, updatedAt: new Date() })
       .where(eq(reservations.id, id))
       .returning();
-
     if (!updated) return null;
-
     const itemRows = await db
       .select()
       .from(reservationItems)
       .where(eq(reservationItems.reservationId, id))
       .orderBy(asc(reservationItems.id));
-
     return serializeReservation(
       updated,
       itemRows.map(serializeReservationItem)
@@ -887,7 +929,6 @@ export async function updateReservation(
     const local = await readLocalStore();
     const idx = local.reservations.findIndex((r) => r.id === id);
     if (idx === -1) return null;
-
     const existing = local.reservations[idx];
     const updated: ReservationRecord = {
       ...existing,
@@ -904,7 +945,6 @@ export async function updateReservation(
 
 export async function deleteReservation(id: number): Promise<boolean> {
   const db = getDb();
-
   if (db) {
     const deleted = await db
       .delete(reservations)
@@ -929,7 +969,6 @@ export async function deleteReservation(id: number): Promise<boolean> {
 
 export async function listTables(): Promise<TableRecord[]> {
   const db = getDb();
-
   if (db) {
     const rows = await db
       .select()
@@ -937,7 +976,6 @@ export async function listTables(): Promise<TableRecord[]> {
       .orderBy(asc(restaurantTables.code), asc(restaurantTables.id));
     return rows.map(serializeTable);
   }
-
   const local = await readLocalStore();
   return [...local.tables].sort((a, b) => a.code.localeCompare(b.code));
 }
@@ -948,7 +986,6 @@ export async function getTableByToken(
   const trimmed = qrToken.trim();
   if (!trimmed) return null;
   const db = getDb();
-
   if (db) {
     const rows = await db
       .select()
@@ -957,7 +994,6 @@ export async function getTableByToken(
       .limit(1);
     return rows[0] ? serializeTable(rows[0]) : null;
   }
-
   const local = await readLocalStore();
   return local.tables.find((t) => t.qrToken === trimmed) ?? null;
 }
@@ -965,25 +1001,16 @@ export async function getTableByToken(
 export async function createTable(input: TableInput): Promise<TableRecord> {
   const qrToken = generateQrToken();
   const db = getDb();
-
   if (db) {
     try {
       const [created] = await db
         .insert(restaurantTables)
-        .values({
-          code: input.code,
-          name: input.name,
-          seats: input.seats,
-          isActive: input.isActive,
-          qrToken,
-          updatedAt: new Date(),
-        })
+        .values({ ...input, qrToken, updatedAt: new Date() })
         .returning();
       return serializeTable(created);
     } catch (error) {
-      if (isPgUniqueViolation(error)) {
+      if (isPgUniqueViolation(error))
         throw new DuplicateTableCodeError(input.code);
-      }
       throw error;
     }
   }
@@ -999,16 +1026,12 @@ export async function createTable(input: TableInput): Promise<TableRecord> {
     }
     const ts = nowIso();
     const record: TableRecord = {
-      id: local.nextTableId,
-      code: input.code,
-      name: input.name,
-      seats: input.seats,
-      isActive: input.isActive,
+      id: local.nextTableId++,
+      ...input,
       qrToken,
       createdAt: ts,
       updatedAt: ts,
     };
-    local.nextTableId += 1;
     local.tables.push(record);
     await writeLocalStore(local);
     return record;
@@ -1020,22 +1043,17 @@ export async function updateTable(
   input: Partial<TableInput>
 ): Promise<TableRecord | null> {
   const db = getDb();
-
   if (db) {
     try {
       const [updated] = await db
         .update(restaurantTables)
-        .set({
-          ...input,
-          updatedAt: new Date(),
-        })
+        .set({ ...input, updatedAt: new Date() })
         .where(eq(restaurantTables.id, id))
         .returning();
       return updated ? serializeTable(updated) : null;
     } catch (error) {
-      if (isPgUniqueViolation(error)) {
+      if (isPgUniqueViolation(error))
         throw new DuplicateTableCodeError(input.code ?? "");
-      }
       throw error;
     }
   }
@@ -1044,7 +1062,6 @@ export async function updateTable(
     const local = await readLocalStore();
     const idx = local.tables.findIndex((t) => t.id === id);
     if (idx === -1) return null;
-
     if (
       input.code &&
       local.tables.some(
@@ -1054,7 +1071,6 @@ export async function updateTable(
     ) {
       throw new DuplicateTableCodeError(input.code);
     }
-
     const updated: TableRecord = {
       ...local.tables[idx],
       ...input,
@@ -1071,14 +1087,10 @@ export async function regenerateTableQr(
 ): Promise<TableRecord | null> {
   const newToken = generateQrToken();
   const db = getDb();
-
   if (db) {
     const [updated] = await db
       .update(restaurantTables)
-      .set({
-        qrToken: newToken,
-        updatedAt: new Date(),
-      })
+      .set({ qrToken: newToken, updatedAt: new Date() })
       .where(eq(restaurantTables.id, id))
       .returning();
     return updated ? serializeTable(updated) : null;
@@ -1101,7 +1113,6 @@ export async function regenerateTableQr(
 
 export async function deleteTable(id: number): Promise<boolean> {
   const db = getDb();
-
   if (db) {
     const deleted = await db
       .delete(restaurantTables)
@@ -1126,14 +1137,17 @@ export async function deleteTable(id: number): Promise<boolean> {
 
 export async function listTableOrders(): Promise<TableOrderRecord[]> {
   const db = getDb();
-
   if (db) {
-    const [orderRows, itemRows] = await Promise.all([
+    const [orderRows, itemRows, historyRows] = await Promise.all([
       db
         .select()
         .from(tableOrders)
         .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id)),
       db.select().from(tableOrderItems).orderBy(asc(tableOrderItems.id)),
+      db
+        .select()
+        .from(tableOrderStatusHistory)
+        .orderBy(asc(tableOrderStatusHistory.createdAt), asc(tableOrderStatusHistory.id)),
     ]);
 
     const itemsByOrderId = new Map<number, TableOrderItemRecord[]>();
@@ -1143,18 +1157,28 @@ export async function listTableOrders(): Promise<TableOrderRecord[]> {
       itemsByOrderId.set(row.orderId, list);
     }
 
+    const historyByOrderId = new Map<number, OrderStatusHistoryRecord[]>();
+    for (const row of historyRows) {
+      const list = historyByOrderId.get(row.orderId) ?? [];
+      list.push(serializeHistory(row));
+      historyByOrderId.set(row.orderId, list);
+    }
+
     return orderRows.map((row) =>
-      serializeTableOrder(row, itemsByOrderId.get(row.id) ?? [])
+      serializeTableOrder(
+        row,
+        itemsByOrderId.get(row.id) ?? [],
+        historyByOrderId.get(row.id) ?? []
+      )
     );
   }
 
   const local = await readLocalStore();
-  return [...local.tableOrders].sort((a, b) => {
-    if (a.createdAt !== b.createdAt) {
-      return b.createdAt.localeCompare(a.createdAt);
-    }
-    return b.id - a.id;
-  });
+  return [...local.tableOrders].sort((a, b) =>
+    a.createdAt !== b.createdAt
+      ? b.createdAt.localeCompare(a.createdAt)
+      : b.id - a.id
+  );
 }
 
 export async function getTableOrderByNumberAndToken(
@@ -1178,13 +1202,24 @@ export async function getTableOrderByNumberAndToken(
       .limit(1);
 
     if (!rows[0]) return null;
-    const itemRows = await db
-      .select()
-      .from(tableOrderItems)
-      .where(eq(tableOrderItems.orderId, rows[0].id))
-      .orderBy(asc(tableOrderItems.id));
+    const [itemRows, historyRows] = await Promise.all([
+      db
+        .select()
+        .from(tableOrderItems)
+        .where(eq(tableOrderItems.orderId, rows[0].id))
+        .orderBy(asc(tableOrderItems.id)),
+      db
+        .select()
+        .from(tableOrderStatusHistory)
+        .where(eq(tableOrderStatusHistory.orderId, rows[0].id))
+        .orderBy(asc(tableOrderStatusHistory.id)),
+    ]);
 
-    return serializeTableOrder(rows[0], itemRows.map(serializeTableOrderItem));
+    return serializeTableOrder(
+      rows[0],
+      itemRows.map(serializeTableOrderItem),
+      historyRows.map(serializeHistory)
+    );
   }
 
   const local = await readLocalStore();
@@ -1199,62 +1234,88 @@ export async function createTableOrder(
   input: TableOrderInput
 ): Promise<TableOrderRecord> {
   const totalGel = computeItemsTotal(input.items);
-  const status = input.status ?? "new";
-  const db = getDb();
+  const txDb = getTxDb();
 
-  if (db) {
+  if (txDb) {
     const orderNumber = generateOrderNumber();
-    const [created] = await db
-      .insert(tableOrders)
-      .values({
-        orderNumber,
-        tableId: input.tableId,
-        tableCode: input.tableCode,
-        tableName: input.tableName,
-        guestName: input.guestName,
-        notes: input.notes,
-        locale: input.locale,
-        status,
-        totalGel,
-        updatedAt: new Date(),
-      })
-      .returning();
+    const record = await txDb.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(tableOrders)
+        .values({
+          orderNumber,
+          tableId: input.tableId,
+          tableCode: input.tableCode,
+          tableName: input.tableName,
+          guestName: input.guestName,
+          notes: input.notes,
+          locale: input.locale,
+          status: "NEW",
+          version: 1,
+          totalGel,
+          updatedAt: new Date(),
+        })
+        .returning();
 
-    const insertedItems = await db
-      .insert(tableOrderItems)
-      .values(
-        input.items.map((item) => ({
+      const insertedItems = await tx
+        .insert(tableOrderItems)
+        .values(
+          input.items.map((item) => ({
+            orderId: created.id,
+            ...item,
+          }))
+        )
+        .returning();
+
+      const [hist] = await tx
+        .insert(tableOrderStatusHistory)
+        .values({
           orderId: created.id,
-          menuItemId: item.menuItemId,
-          slug: item.slug,
-          itemNameEn: item.itemNameEn,
-          itemNameKa: item.itemNameKa,
-          itemNameRu: item.itemNameRu,
-          unitPriceGel: item.unitPriceGel,
-          quantity: item.quantity,
-        }))
-      )
-      .returning();
+          fromStatus: null,
+          toStatus: "NEW",
+          changedByName: input.guestName || `Table ${input.tableCode}`,
+          changedByRole: "customer",
+          note: "Order placed via table QR code",
+        })
+        .returning();
 
-    return serializeTableOrder(
-      created,
-      insertedItems.map(serializeTableOrderItem)
-    );
-  }
-
-  return withLocalLock(async () => {
-    const local = await readLocalStore();
-    const ts = nowIso();
-    const orderId = local.nextOrderId;
-    local.nextOrderId += 1;
-
-    const savedItems: TableOrderItemRecord[] = input.items.map((item) => {
-      const id = local.nextOrderItemId;
-      local.nextOrderItemId += 1;
-      return { id, orderId, ...item };
+      return serializeTableOrder(
+        created,
+        insertedItems.map(serializeTableOrderItem),
+        [serializeHistory(hist)]
+      );
     });
 
-    const record: TableOrderRecord = {
+    emitOrderEvent({
+      type: "created",
+      orderId: record.id,
+      orderNumber: record.orderNumber,
+      status: record.status,
+      tableCode: record.tableCode,
+    });
+
+    return record;
+  }
+
+  const record = await withLocalLock(async () => {
+    const local = await readLocalStore();
+    const ts = nowIso();
+    const orderId = local.nextOrderId++;
+    const savedItems: TableOrderItemRecord[] = input.items.map((item) => ({
+      id: local.nextOrderItemId++,
+      orderId,
+      ...item,
+    }));
+    const hist: OrderStatusHistoryRecord = {
+      id: local.nextHistoryId++,
+      orderId,
+      fromStatus: null,
+      toStatus: "NEW",
+      changedByName: input.guestName || `Table ${input.tableCode}`,
+      changedByRole: "customer",
+      note: "Order placed via table QR code",
+      createdAt: ts,
+    };
+    const created: TableOrderRecord = {
       id: orderId,
       orderNumber: generateOrderNumber(),
       tableId: input.tableId,
@@ -1263,79 +1324,298 @@ export async function createTableOrder(
       guestName: input.guestName,
       notes: input.notes,
       locale: input.locale,
-      status,
+      status: "NEW",
+      version: 1,
       totalGel,
+      acceptedAt: null,
+      preparingAt: null,
+      readyAt: null,
+      servedAt: null,
+      cancelledAt: null,
+      servedBy: null,
+      servedByRole: null,
       items: savedItems,
+      history: [hist],
       createdAt: ts,
       updatedAt: ts,
     };
-    local.tableOrders.unshift(record);
+    local.tableOrders.unshift(created);
     await writeLocalStore(local);
-    return record;
+    return created;
   });
+
+  emitOrderEvent({
+    type: "created",
+    orderId: record.id,
+    orderNumber: record.orderNumber,
+    status: record.status,
+    tableCode: record.tableCode,
+  });
+
+  return record;
 }
 
-export async function updateTableOrderStatus(
-  id: number,
-  status: OrderStatus
+export type TransitionOrderInput = {
+  id: number;
+  toStatus: OrderStatus;
+  actorRole: StaffRole;
+  actorName: string;
+  expectedStatus?: OrderStatus;
+  expectedVersion?: number;
+  note?: string | null;
+};
+
+export async function transitionTableOrderStatus(
+  input: TransitionOrderInput
 ): Promise<TableOrderRecord | null> {
-  const db = getDb();
+  const txDb = getTxDb();
 
-  if (db) {
-    const [updated] = await db
-      .update(tableOrders)
-      .set({
-        status,
-        updatedAt: new Date(),
-      })
-      .where(eq(tableOrders.id, id))
-      .returning();
+  if (txDb) {
+    const record = await txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(tableOrders)
+        .where(eq(tableOrders.id, input.id))
+        .for("update");
 
-    if (!updated) return null;
+      if (!current) return null;
 
-    const itemRows = await db
-      .select()
-      .from(tableOrderItems)
-      .where(eq(tableOrderItems.orderId, id))
-      .orderBy(asc(tableOrderItems.id));
+      const currentStatus = normalizeOrderStatus(current.status);
 
-    return serializeTableOrder(updated, itemRows.map(serializeTableOrderItem));
+      if (input.expectedStatus && currentStatus !== input.expectedStatus) {
+        throw new OrderConflictError();
+      }
+      if (
+        input.expectedVersion !== undefined &&
+        current.version !== input.expectedVersion
+      ) {
+        throw new OrderConflictError();
+      }
+
+      const check = canRolePerformTransition(
+        input.actorRole,
+        currentStatus,
+        input.toStatus
+      );
+      if (!check.ok) {
+        if (check.reason === "invalid_transition") {
+          throw new InvalidTransitionError(currentStatus, input.toStatus);
+        }
+        throw new ForbiddenRoleError(
+          input.actorRole,
+          currentStatus,
+          input.toStatus
+        );
+      }
+
+      const ts = new Date();
+      const timestampPatch: Record<string, Date | string> = {
+        status: input.toStatus,
+        updatedAt: ts,
+      };
+      if (input.toStatus === "ACCEPTED") timestampPatch.acceptedAt = ts;
+      if (input.toStatus === "PREPARING") timestampPatch.preparingAt = ts;
+      if (input.toStatus === "READY") timestampPatch.readyAt = ts;
+      if (input.toStatus === "SERVED") {
+        timestampPatch.servedAt = ts;
+        timestampPatch.servedBy = input.actorName;
+        timestampPatch.servedByRole = input.actorRole;
+      }
+      if (input.toStatus === "CANCELLED") timestampPatch.cancelledAt = ts;
+
+      const [updated] = await tx
+        .update(tableOrders)
+        .set({
+          ...timestampPatch,
+          version: current.version + 1,
+        })
+        .where(eq(tableOrders.id, input.id))
+        .returning();
+
+      await tx.insert(tableOrderStatusHistory).values({
+        orderId: input.id,
+        fromStatus: currentStatus,
+        toStatus: input.toStatus,
+        changedByName: input.actorName,
+        changedByRole: input.actorRole,
+        note: input.note ?? null,
+      });
+
+      const [itemRows, historyRows] = await Promise.all([
+        tx
+          .select()
+          .from(tableOrderItems)
+          .where(eq(tableOrderItems.orderId, input.id))
+          .orderBy(asc(tableOrderItems.id)),
+        tx
+          .select()
+          .from(tableOrderStatusHistory)
+          .where(eq(tableOrderStatusHistory.orderId, input.id))
+          .orderBy(asc(tableOrderStatusHistory.id)),
+      ]);
+
+      return serializeTableOrder(
+        updated,
+        itemRows.map(serializeTableOrderItem),
+        historyRows.map(serializeHistory)
+      );
+    });
+
+    if (record) {
+      emitOrderEvent({
+        type: "updated",
+        orderId: record.id,
+        orderNumber: record.orderNumber,
+        status: record.status,
+        tableCode: record.tableCode,
+      });
+    }
+
+    return record;
   }
 
-  return withLocalLock(async () => {
+  const record = await withLocalLock(async () => {
     const local = await readLocalStore();
-    const idx = local.tableOrders.findIndex((o) => o.id === id);
+    const idx = local.tableOrders.findIndex((o) => o.id === input.id);
     if (idx === -1) return null;
-    const updated: TableOrderRecord = {
-      ...local.tableOrders[idx],
-      status,
-      updatedAt: nowIso(),
+
+    const current = local.tableOrders[idx];
+    const currentStatus = normalizeOrderStatus(current.status);
+
+    if (input.expectedStatus && currentStatus !== input.expectedStatus) {
+      throw new OrderConflictError();
+    }
+    if (
+      input.expectedVersion !== undefined &&
+      current.version !== input.expectedVersion
+    ) {
+      throw new OrderConflictError();
+    }
+
+    const check = canRolePerformTransition(
+      input.actorRole,
+      currentStatus,
+      input.toStatus
+    );
+    if (!check.ok) {
+      if (check.reason === "invalid_transition") {
+        throw new InvalidTransitionError(currentStatus, input.toStatus);
+      }
+      throw new ForbiddenRoleError(
+        input.actorRole,
+        currentStatus,
+        input.toStatus
+      );
+    }
+
+    const ts = nowIso();
+    const hist: OrderStatusHistoryRecord = {
+      id: local.nextHistoryId++,
+      orderId: current.id,
+      fromStatus: currentStatus,
+      toStatus: input.toStatus,
+      changedByName: input.actorName,
+      changedByRole: input.actorRole,
+      note: input.note ?? null,
+      createdAt: ts,
     };
+
+    const updated: TableOrderRecord = {
+      ...current,
+      status: input.toStatus,
+      version: current.version + 1,
+      acceptedAt:
+        input.toStatus === "ACCEPTED" ? ts : current.acceptedAt,
+      preparingAt:
+        input.toStatus === "PREPARING" ? ts : current.preparingAt,
+      readyAt: input.toStatus === "READY" ? ts : current.readyAt,
+      servedAt: input.toStatus === "SERVED" ? ts : current.servedAt,
+      cancelledAt:
+        input.toStatus === "CANCELLED" ? ts : current.cancelledAt,
+      servedBy:
+        input.toStatus === "SERVED" ? input.actorName : current.servedBy,
+      servedByRole:
+        input.toStatus === "SERVED" ? input.actorRole : current.servedByRole,
+      history: [...current.history, hist],
+      updatedAt: ts,
+    };
+
     local.tableOrders[idx] = updated;
     await writeLocalStore(local);
     return updated;
   });
+
+  if (record) {
+    emitOrderEvent({
+      type: "updated",
+      orderId: record.id,
+      orderNumber: record.orderNumber,
+      status: record.status,
+      tableCode: record.tableCode,
+    });
+  }
+
+  return record;
 }
 
 export async function deleteTableOrder(id: number): Promise<boolean> {
   const db = getDb();
-
   if (db) {
+    const existing = await db
+      .select({
+        id: tableOrders.id,
+        status: tableOrders.status,
+        orderNumber: tableOrders.orderNumber,
+        tableCode: tableOrders.tableCode,
+      })
+      .from(tableOrders)
+      .where(eq(tableOrders.id, id))
+      .limit(1);
+
+    if (!existing[0]) return false;
+    if (normalizeOrderStatus(existing[0].status) === "SERVED") {
+      throw new CompletedOrderDeleteError();
+    }
+
     const deleted = await db
       .delete(tableOrders)
       .where(eq(tableOrders.id, id))
       .returning({ id: tableOrders.id });
-    return deleted.length > 0;
+
+    if (deleted.length > 0) {
+      emitOrderEvent({
+        type: "deleted",
+        orderId: existing[0].id,
+        orderNumber: existing[0].orderNumber,
+        status: "DELETED",
+        tableCode: existing[0].tableCode,
+      });
+      return true;
+    }
+    return false;
   }
 
-  return withLocalLock(async () => {
+  const deletedMeta = await withLocalLock(async () => {
     const local = await readLocalStore();
-    const prevLen = local.tableOrders.length;
+    const target = local.tableOrders.find((o) => o.id === id);
+    if (!target) return null;
+    if (normalizeOrderStatus(target.status) === "SERVED") {
+      throw new CompletedOrderDeleteError();
+    }
     local.tableOrders = local.tableOrders.filter((o) => o.id !== id);
-    if (local.tableOrders.length === prevLen) return false;
     await writeLocalStore(local);
-    return true;
+    return target;
   });
+
+  if (!deletedMeta) return false;
+  emitOrderEvent({
+    type: "deleted",
+    orderId: deletedMeta.id,
+    orderNumber: deletedMeta.orderNumber,
+    status: "DELETED",
+    tableCode: deletedMeta.tableCode,
+  });
+  return true;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1344,27 +1624,20 @@ export async function deleteTableOrder(id: number): Promise<boolean> {
 
 export async function getSettings(): Promise<RestaurantSettingsRecord> {
   const db = getDb();
-
   if (db) {
     const rows = await db
       .select()
       .from(restaurantSettings)
       .where(eq(restaurantSettings.id, 1))
       .limit(1);
-
-    if (rows[0]) {
-      return serializeSettings(rows[0]);
-    }
+    if (rows[0]) return serializeSettings(rows[0]);
 
     const [created] = await db
       .insert(restaurantSettings)
       .values({ id: 1 })
       .onConflictDoNothing({ target: restaurantSettings.id })
       .returning();
-
-    if (created) {
-      return serializeSettings(created);
-    }
+    if (created) return serializeSettings(created);
 
     const retry = await db
       .select()
@@ -1382,15 +1655,11 @@ export async function updateSettings(
   input: Partial<Omit<RestaurantSettingsRecord, "id" | "updatedAt">>
 ): Promise<RestaurantSettingsRecord> {
   const db = getDb();
-
   if (db) {
     await getSettings();
     const [updated] = await db
       .update(restaurantSettings)
-      .set({
-        ...input,
-        updatedAt: new Date(),
-      })
+      .set({ ...input, updatedAt: new Date() })
       .where(eq(restaurantSettings.id, 1))
       .returning();
     return serializeSettings(updated);
@@ -1410,21 +1679,24 @@ export async function updateSettings(
 }
 
 /* -------------------------------------------------------------------------- */
-/*                               Admin Sessions                               */
+/*                          Staff & Admin Sessions                            */
 /* -------------------------------------------------------------------------- */
 
 export async function createAdminSession(
   tokenHash: string,
-  expiresAt: Date
+  expiresAt: Date,
+  role: StaffRole = "admin",
+  staffName = "Administrator"
 ): Promise<void> {
   const db = getDb();
-
   if (db) {
     await db
       .delete(adminSessions)
       .where(lt(adminSessions.expiresAt, sql`now()`));
     await db.insert(adminSessions).values({
       tokenHash,
+      role,
+      staffName,
       expiresAt,
     });
     return;
@@ -1438,6 +1710,8 @@ export async function createAdminSession(
     );
     local.adminSessions.push({
       tokenHash,
+      role,
+      staffName,
       createdAt: nowIso(),
       expiresAt: expiresAt.toISOString(),
     });
@@ -1445,17 +1719,19 @@ export async function createAdminSession(
   });
 }
 
-export async function hasValidAdminSession(
+export async function getValidAdminSession(
   tokenHash: string
-): Promise<boolean> {
+): Promise<StaffSession | null> {
   const db = getDb();
-
   if (db) {
     await db
       .delete(adminSessions)
       .where(lt(adminSessions.expiresAt, sql`now()`));
     const rows = await db
-      .select({ id: adminSessions.id })
+      .select({
+        role: adminSessions.role,
+        staffName: adminSessions.staffName,
+      })
       .from(adminSessions)
       .where(
         and(
@@ -1465,34 +1741,34 @@ export async function hasValidAdminSession(
       )
       .limit(1);
 
-    return rows.length > 0;
+    if (!rows[0]) return null;
+    const rawRole = rows[0].role;
+    const role: StaffRole =
+      rawRole === "kitchen" || rawRole === "server" ? rawRole : "admin";
+    return { role, staffName: rows[0].staffName || role.toUpperCase() };
   }
 
   const local = await readLocalStore();
   const nowMs = Date.now();
-  const valid = local.adminSessions.some(
+  const match = local.adminSessions.find(
     (s) =>
       s.tokenHash === tokenHash && new Date(s.expiresAt).getTime() > nowMs
   );
+  if (!match) return null;
+  return {
+    role: match.role ?? "admin",
+    staffName: match.staffName ?? "Administrator",
+  };
+}
 
-  if (
-    local.adminSessions.some((s) => new Date(s.expiresAt).getTime() <= nowMs)
-  ) {
-    await withLocalLock(async () => {
-      const fresh = await readLocalStore();
-      fresh.adminSessions = fresh.adminSessions.filter(
-        (s) => new Date(s.expiresAt).getTime() > Date.now()
-      );
-      await writeLocalStore(fresh);
-    });
-  }
-
-  return valid;
+export async function hasValidAdminSession(
+  tokenHash: string
+): Promise<boolean> {
+  return (await getValidAdminSession(tokenHash)) !== null;
 }
 
 export async function deleteAdminSession(tokenHash: string): Promise<void> {
   const db = getDb();
-
   if (db) {
     await db
       .delete(adminSessions)

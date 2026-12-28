@@ -3,6 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  getOrderDelayInfo,
+  normalizeOrderStatus,
+  ORDER_STATUSES,
+} from "@/lib/order-workflow";
 import type {
   MenuItemRecord,
   ReservationRecord,
@@ -40,14 +45,6 @@ const STATUSES = [
   "completed",
   "cancelled",
 ] as const;
-const ORDER_STATUSES = [
-  "new",
-  "preparing",
-  "ready",
-  "served",
-  "paid",
-  "cancelled",
-] as const;
 
 const STATUS_STYLES: Record<string, string> = {
   pending: "border-champagne/50 bg-champagne/15 text-champagne-light",
@@ -58,12 +55,12 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 const ORDER_STATUS_STYLES: Record<string, string> = {
-  new: "border-champagne/60 bg-champagne/20 text-champagne-light",
-  preparing: "border-sky-400/45 bg-sky-500/15 text-sky-200",
-  ready: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
-  served: "border-ivory/25 bg-white/5 text-ivory/80",
-  paid: "border-emerald-300/30 bg-emerald-900/20 text-emerald-100",
-  cancelled: "border-red-400/35 bg-red-500/15 text-red-200",
+  NEW: "border-champagne/60 bg-champagne/20 text-champagne-light",
+  ACCEPTED: "border-amber-300/50 bg-amber-500/15 text-amber-200",
+  PREPARING: "border-sky-400/45 bg-sky-500/15 text-sky-200",
+  READY: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
+  SERVED: "border-emerald-300/30 bg-emerald-900/20 text-emerald-100",
+  CANCELLED: "border-red-400/35 bg-red-500/15 text-red-200",
 };
 
 type DishDraft = {
@@ -132,6 +129,13 @@ function formatDateTime(value: string): string {
   });
 }
 
+function formatClock(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
 export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>("overview");
@@ -149,10 +153,17 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   );
   const [toast, setToast] = useState<ToastState>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Filters
+  const [orderView, setOrderView] = useState<"orders" | "activity">("orders");
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
   const [orderTableFilter, setOrderTableFilter] = useState<string>("all");
+  const [delayedOnly, setDelayedOnly] = useState(false);
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<number>>(
+    () => new Set()
+  );
   const [orderQuery, setOrderQuery] = useState("");
   const [resFilter, setResFilter] = useState<string>("all");
   const [resQuery, setResQuery] = useState("");
@@ -215,19 +226,34 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     }
   }
 
-  // Auto-refresh orders every 10s when viewing Orders tab
+  // Update relative timers every 30s
   useEffect(() => {
-    if (tab !== "orders") return;
-    const id = window.setInterval(() => {
+    const tick = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(tick);
+  }, []);
+
+  // Real-time SSE updates across Admin Overview & Orders (+ 15s safety poll)
+  useEffect(() => {
+    const syncOrders = () => {
       fetch("/api/admin/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { orders?: TableOrderRecord[] } | null) => {
           if (d?.orders) setOrders(d.orders);
         })
         .catch(() => {});
-    }, 10000);
-    return () => window.clearInterval(id);
-  }, [tab]);
+    };
+
+    const es = new EventSource("/api/orders/stream");
+    es.addEventListener("connected", () => setSseConnected(true));
+    es.addEventListener("order", syncOrders);
+    es.onerror = () => setSseConnected(false);
+
+    const fallback = window.setInterval(syncOrders, 15000);
+    return () => {
+      es.close();
+      window.clearInterval(fallback);
+    };
+  }, []);
 
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST" });
@@ -237,13 +263,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   /* ------------------------------ Derived stats ----------------------------- */
 
   const stats = useMemo(() => {
-    const activeOrders = orders.filter(
-      (o) =>
-        o.status === "new" || o.status === "preparing" || o.status === "ready"
+    const activeOrders = orders.filter((o) => {
+      const s = normalizeOrderStatus(o.status);
+      return (
+        s === "NEW" || s === "ACCEPTED" || s === "PREPARING" || s === "READY"
+      );
+    }).length;
+    const newOrders = orders.filter(
+      (o) => normalizeOrderStatus(o.status) === "NEW"
     ).length;
-    const newOrders = orders.filter((o) => o.status === "new").length;
+    const delayedOrders = orders.filter(
+      (o) => getOrderDelayInfo(o, nowMs).isDelayed
+    ).length;
     const orderRevenue = orders
-      .filter((o) => o.status !== "cancelled")
+      .filter((o) => normalizeOrderStatus(o.status) !== "CANCELLED")
       .reduce((sum, o) => sum + Number(o.totalGel), 0)
       .toFixed(2);
     const pendingRes = reservations.filter((r) => r.status === "pending").length;
@@ -253,6 +286,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       totalOrders: orders.length,
       activeOrders,
       newOrders,
+      delayedOrders,
       orderRevenue,
       totalRes: reservations.length,
       pendingRes,
@@ -261,14 +295,16 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       totalTables: tables.length,
       activeTables,
     };
-  }, [orders, reservations, menuItems, tables]);
+  }, [orders, reservations, menuItems, tables, nowMs]);
 
   const filteredOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
     return orders.filter((o) => {
-      const stOk = orderStatusFilter === "all" || o.status === orderStatusFilter;
+      const status = normalizeOrderStatus(o.status);
+      const stOk = orderStatusFilter === "all" || status === orderStatusFilter;
       const tblOk =
         orderTableFilter === "all" || o.tableCode === orderTableFilter;
+      const delayOk = !delayedOnly || getOrderDelayInfo(o, nowMs).isDelayed;
       const qOk =
         !q ||
         o.orderNumber.toLowerCase().includes(q) ||
@@ -276,9 +312,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         o.tableName.toLowerCase().includes(q) ||
         (o.guestName ?? "").toLowerCase().includes(q) ||
         o.items.some((it) => it.itemNameEn.toLowerCase().includes(q));
-      return stOk && tblOk && qOk;
+      return stOk && tblOk && delayOk && qOk;
     });
-  }, [orders, orderStatusFilter, orderTableFilter, orderQuery]);
+  }, [orders, orderStatusFilter, orderTableFilter, delayedOnly, orderQuery, nowMs]);
+
+  const activityFeed = useMemo(() => {
+    const entries = orders.flatMap((order) =>
+      (order.history ?? []).map((h) => ({
+        ...h,
+        orderNumber: order.orderNumber,
+        tableCode: order.tableCode,
+      }))
+    );
+    return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [orders]);
 
   const filteredReservations = useMemo(() => {
     const q = resQuery.trim().toLowerCase();
@@ -310,27 +357,48 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
   /* ------------------------------- Order CRUD ------------------------------- */
 
-  async function patchOrderStatus(id: number, status: string) {
+  async function patchOrderStatus(order: TableOrderRecord, status: string) {
     try {
-      const res = await fetch(`/api/admin/orders/${id}`, {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          expectedStatus: order.status,
+          expectedVersion: order.version,
+        }),
       });
       if (res.status === 401) {
         router.refresh();
         return;
       }
-      if (!res.ok) throw new Error("Failed");
-      const data = (await res.json()) as { order: TableOrderRecord };
-      setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
-      showToast("success", `Order marked ${status}.`);
+      const data = (await res.json().catch(() => null)) as {
+        order?: TableOrderRecord;
+        message?: string;
+      } | null;
+      if (res.status === 409) {
+        showToast("error", data?.message ?? "Order already updated.");
+        await refreshAll(true);
+        return;
+      }
+      if (!res.ok || !data?.order) {
+        showToast("error", data?.message ?? "Could not update order status.");
+        return;
+      }
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? data.order! : o))
+      );
+      showToast("success", `Order ${order.orderNumber} → ${status}.`);
     } catch {
       showToast("error", "Could not update order status.");
     }
   }
 
   async function handleDeleteOrder(order: TableOrderRecord) {
+    if (normalizeOrderStatus(order.status) === "SERVED") {
+      showToast("error", "Completed (SERVED) orders cannot be deleted.");
+      return;
+    }
     if (!window.confirm(`Delete order ${order.orderNumber} from Table ${order.tableCode}?`))
       return;
     try {
@@ -341,12 +409,27 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         router.refresh();
         return;
       }
-      if (!res.ok) throw new Error("Failed");
+      if (!res.ok) {
+        const d = (await res.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        showToast("error", d?.message ?? "Could not delete order.");
+        return;
+      }
       setOrders((prev) => prev.filter((o) => o.id !== order.id));
       showToast("success", `Order ${order.orderNumber} deleted.`);
     } catch {
       showToast("error", "Could not delete order.");
     }
+  }
+
+  function toggleHistory(id: number) {
+    setExpandedHistoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   /* ---------------------------- Reservation CRUD ---------------------------- */
@@ -638,12 +721,23 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
             </span>
 
             <Link
-              href="/kitchen"
+              href="/serving"
+              prefetch={false}
               target="_blank"
-              className="rounded-[6px] border border-champagne/40 bg-champagne/10 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
+              className="rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-emerald-200 transition-colors hover:bg-emerald-500/20"
             >
-              Kitchen ↗
+              Serving ↗
             </Link>
+
+            <span
+              className={`rounded-[6px] border px-3 py-2 text-xs uppercase tracking-wider ${
+                sseConnected
+                  ? "border-emerald-400/35 bg-emerald-500/10 text-emerald-200"
+                  : "border-champagne/25 text-ivory/60"
+              }`}
+            >
+              {sseConnected ? "● Live" : "Syncing"}
+            </span>
 
             <button
               type="button"
@@ -656,6 +750,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
             <Link
               href="/en"
+              prefetch={false}
               target="_blank"
               className="rounded-[6px] border border-champagne/25 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light"
             >
@@ -732,7 +827,14 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   </span>
                 </p>
                 <p className="mt-2 text-sm text-ivory/70">
-                  {stats.newOrders} new · {stats.orderRevenue} ₾ total
+                  {stats.newOrders} new
+                  {stats.delayedOrders > 0 && (
+                    <span className="text-red-300">
+                      {" "}
+                      · {stats.delayedOrders} delayed
+                    </span>
+                  )}{" "}
+                  · {stats.orderRevenue} ₾
                 </p>
               </div>
 
@@ -807,8 +909,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             </span>
                             <span
                               className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
-                                ORDER_STATUS_STYLES[o.status] ??
-                                ORDER_STATUS_STYLES.new
+                                ORDER_STATUS_STYLES[
+                                  normalizeOrderStatus(o.status)
+                                ] ?? ORDER_STATUS_STYLES.NEW
                               }`}
                             >
                               {o.status}
@@ -898,138 +1001,352 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         {/* --------------------------------- ORDERS --------------------------------- */}
         {tab === "orders" && (
           <div className="space-y-6">
-            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2">
-                {(["all", ...ORDER_STATUSES] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setOrderStatusFilter(st)}
-                    className={`cursor-pointer rounded-[6px] border px-3 py-2 text-xs uppercase tracking-[0.14em] transition-colors ${
-                      orderStatusFilter === st
-                        ? "border-champagne bg-champagne text-noir"
-                        : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => setOrderView("orders")}
+                  className={`cursor-pointer rounded-[6px] border px-3.5 py-2 text-xs uppercase tracking-[0.16em] ${
+                    orderView === "orders"
+                      ? "border-champagne bg-champagne text-noir"
+                      : "border-champagne/25 text-ivory/75 hover:border-champagne"
+                  }`}
+                >
+                  Orders ({orders.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrderView("activity")}
+                  className={`cursor-pointer rounded-[6px] border px-3.5 py-2 text-xs uppercase tracking-[0.16em] ${
+                    orderView === "activity"
+                      ? "border-champagne bg-champagne text-noir"
+                      : "border-champagne/25 text-ivory/75 hover:border-champagne"
+                  }`}
+                >
+                  Staff Activity ({activityFeed.length})
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <select
-                  value={orderTableFilter}
-                  onChange={(e) => setOrderTableFilter(e.target.value)}
-                  className="cursor-pointer rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+              {orderView === "orders" && (
+                <button
+                  type="button"
+                  onClick={() => setDelayedOnly((v) => !v)}
+                  className={`cursor-pointer rounded-[6px] border px-3.5 py-2 text-xs uppercase tracking-[0.14em] ${
+                    delayedOnly
+                      ? "border-red-400/60 bg-red-500/20 text-red-100"
+                      : "border-red-400/25 text-red-200/80 hover:border-red-400/60"
+                  }`}
                 >
-                  <option value="all">All Tables</option>
-                  {tables.map((t) => (
-                    <option key={t.id} value={t.code}>
-                      {t.code} — {t.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="search"
-                  value={orderQuery}
-                  onChange={(e) => setOrderQuery(e.target.value)}
-                  placeholder="Search order #, table, dish…"
-                  className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:w-60"
-                />
-              </div>
+                  Delayed Only ({stats.delayedOrders})
+                </button>
+              )}
             </div>
 
-            {filteredOrders.length === 0 ? (
-              <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
-                No table orders match your filter.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredOrders.map((order) => (
-                  <article
-                    key={order.id}
-                    className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6"
-                  >
-                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="rounded-[6px] border border-champagne/45 bg-champagne/15 px-3 py-1 font-serif text-xl text-champagne-light">
-                            Table {order.tableCode}
-                          </span>
-                          <span
-                            className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
-                              ORDER_STATUS_STYLES[order.status] ??
-                              ORDER_STATUS_STYLES.new
-                            }`}
-                          >
-                            {order.status}
-                          </span>
-                          <span className="text-xs uppercase tracking-wider text-ivory-dim">
-                            {order.orderNumber} · {order.tableName}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm text-ivory/75">
-                          {formatDateTime(order.createdAt)}
-                          {order.guestName ? ` · Guest: ${order.guestName}` : ""}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="font-serif text-2xl text-champagne-light">
-                          {Number(order.totalGel).toFixed(2)} ₾
-                        </span>
-                        <select
-                          aria-label={`Order status for ${order.orderNumber}`}
-                          value={order.status}
-                          onChange={(e) =>
-                            patchOrderStatus(order.id, e.target.value)
-                          }
-                          className="cursor-pointer rounded-[6px] border border-champagne/30 bg-noir px-3 py-2 text-xs uppercase tracking-wider text-ivory outline-none focus:border-champagne"
-                        >
-                          {ORDER_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteOrder(order)}
-                          className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-2 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-
-                    <ul className="mt-4 divide-y divide-champagne/10 rounded-[6px] border border-champagne/15 bg-noir px-4">
-                      {order.items.map((it) => (
-                        <li
-                          key={it.id}
-                          className="flex items-center justify-between gap-4 py-2.5 text-sm"
-                        >
-                          <span className="text-ivory">
-                            <span className="mr-2 text-champagne-light">
-                              {it.quantity}×
+            {orderView === "activity" ? (
+              activityFeed.length === 0 ? (
+                <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
+                  No staff activity recorded yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-champagne/10 rounded-[6px] border border-champagne/20 bg-noir-2">
+                  {activityFeed.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="text-sm text-ivory">
+                          <span className="font-medium text-champagne-light">
+                            {entry.changedByName}
+                          </span>{" "}
+                          <span className="rounded-[4px] border border-champagne/25 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-ivory-dim">
+                            {entry.changedByRole}
+                          </span>{" "}
+                          <span className="text-ivory/80">
+                            moved <strong>Table {entry.tableCode}</strong> (
+                            {entry.orderNumber}):{" "}
+                            {entry.fromStatus ? `${entry.fromStatus} → ` : ""}
+                            <span className="text-champagne-light">
+                              {entry.toStatus}
                             </span>
-                            {it.itemNameEn}
                           </span>
-                          <span className="text-champagne-light">
-                            {(Number(it.unitPriceGel) * it.quantity).toFixed(2)}{" "}
-                            ₾
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+                        </p>
+                        {entry.note && (
+                          <p className="text-xs italic text-ivory-dim">
+                            {entry.note}
+                          </p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-xs text-ivory-dim">
+                        {formatDateTime(entry.createdAt)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : (
+              <>
+                <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                  <div className="flex flex-wrap gap-2">
+                    {(["all", ...ORDER_STATUSES] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setOrderStatusFilter(st)}
+                        className={`cursor-pointer rounded-[6px] border px-3 py-2 text-xs uppercase tracking-[0.14em] transition-colors ${
+                          orderStatusFilter === st
+                            ? "border-champagne bg-champagne text-noir"
+                            : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
 
-                    {order.notes && (
-                      <p className="mt-3 rounded-[6px] border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-sm text-amber-100">
-                        Kitchen note: {order.notes}
-                      </p>
-                    )}
-                  </article>
-                ))}
-              </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      value={orderTableFilter}
+                      onChange={(e) => setOrderTableFilter(e.target.value)}
+                      className="cursor-pointer rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                    >
+                      <option value="all">All Tables</option>
+                      {tables.map((t) => (
+                        <option key={t.id} value={t.code}>
+                          {t.code} — {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="search"
+                      value={orderQuery}
+                      onChange={(e) => setOrderQuery(e.target.value)}
+                      placeholder="Search order #, table, dish…"
+                      className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:w-60"
+                    />
+                  </div>
+                </div>
+
+                {filteredOrders.length === 0 ? (
+                  <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
+                    No table orders match your filter.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredOrders.map((order) => {
+                      const status = normalizeOrderStatus(order.status);
+                      const timing = getOrderDelayInfo(order, nowMs);
+                      const histOpen = expandedHistoryIds.has(order.id);
+
+                      return (
+                        <article
+                          key={order.id}
+                          className={`rounded-[6px] border bg-noir-2 p-6 ${
+                            timing.isDelayed
+                              ? "border-red-400/60"
+                              : "border-champagne/20"
+                          }`}
+                        >
+                          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="rounded-[6px] border border-champagne/45 bg-champagne/15 px-3 py-1 font-serif text-xl text-champagne-light">
+                                  Table {order.tableCode}
+                                </span>
+                                <span
+                                  className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
+                                    ORDER_STATUS_STYLES[status] ??
+                                    ORDER_STATUS_STYLES.NEW
+                                  }`}
+                                >
+                                  {status}
+                                </span>
+                                {timing.isDelayed && (
+                                  <span className="rounded-[4px] border border-red-400/50 bg-red-500/20 px-2 py-0.5 text-[10px] uppercase tracking-wider text-red-200">
+                                    Delayed ({timing.stageMinutes}m in {status})
+                                  </span>
+                                )}
+                                <span className="text-xs uppercase tracking-wider text-ivory-dim">
+                                  {order.orderNumber} · {order.tableName}
+                                </span>
+                              </div>
+                              <p className="mt-2 text-sm text-ivory/75">
+                                Created {formatDateTime(order.createdAt)}
+                                {order.guestName
+                                  ? ` · Guest: ${order.guestName}`
+                                  : ""}
+                              </p>
+                              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ivory-dim">
+                                <span>
+                                  Prep time:{" "}
+                                  <span className="text-ivory">
+                                    {timing.prepMinutes !== null
+                                      ? `${timing.prepMinutes}m`
+                                      : "—"}
+                                  </span>
+                                </span>
+                                <span>
+                                  Ready at:{" "}
+                                  <span className="text-ivory">
+                                    {formatClock(order.readyAt)}
+                                  </span>
+                                </span>
+                                <span>
+                                  Served at:{" "}
+                                  <span className="text-ivory">
+                                    {formatClock(order.servedAt)}
+                                  </span>
+                                </span>
+                                {order.servedBy && (
+                                  <span>
+                                    Served by:{" "}
+                                    <span className="text-champagne-light">
+                                      {order.servedBy}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="mr-2 font-serif text-2xl text-champagne-light">
+                                {Number(order.totalGel).toFixed(2)} ₾
+                              </span>
+
+                              {status === "NEW" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchOrderStatus(order, "ACCEPTED")
+                                  }
+                                  className="cursor-pointer rounded-[6px] border border-champagne bg-champagne/20 px-3 py-2 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
+                                >
+                                  Accept Order
+                                </button>
+                              )}
+                              {status === "ACCEPTED" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchOrderStatus(order, "PREPARING")
+                                  }
+                                  className="cursor-pointer rounded-[6px] border border-sky-400/50 bg-sky-500/20 px-3 py-2 text-xs uppercase tracking-wider text-sky-100 hover:bg-sky-500/35"
+                                >
+                                  Start Preparing
+                                </button>
+                              )}
+                              {status === "PREPARING" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchOrderStatus(order, "READY")
+                                  }
+                                  className="cursor-pointer rounded-[6px] border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs uppercase tracking-wider text-emerald-100 hover:bg-emerald-500/35"
+                                >
+                                  Mark as Ready
+                                </button>
+                              )}
+                              {status === "READY" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchOrderStatus(order, "SERVED")
+                                  }
+                                  className="cursor-pointer rounded-[6px] border border-champagne bg-champagne px-3 py-2 text-xs uppercase tracking-wider text-noir hover:bg-champagne-light"
+                                >
+                                  Mark as Served
+                                </button>
+                              )}
+                              {status !== "SERVED" && status !== "CANCELLED" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchOrderStatus(order, "CANCELLED")
+                                  }
+                                  className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-2 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                              {status !== "SERVED" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOrder(order)}
+                                  className="cursor-pointer rounded-[6px] border border-red-400/25 px-3 py-2 text-xs uppercase tracking-wider text-red-200/80 hover:bg-red-500/10"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <ul className="mt-4 divide-y divide-champagne/10 rounded-[6px] border border-champagne/15 bg-noir px-4">
+                            {order.items.map((it) => (
+                              <li
+                                key={it.id}
+                                className="flex items-center justify-between gap-4 py-2.5 text-sm"
+                              >
+                                <span className="text-ivory">
+                                  <span className="mr-2 text-champagne-light">
+                                    {it.quantity}×
+                                  </span>
+                                  {it.itemNameEn}
+                                </span>
+                                <span className="text-champagne-light">
+                                  {(
+                                    Number(it.unitPriceGel) * it.quantity
+                                  ).toFixed(2)}{" "}
+                                  ₾
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+
+                          {order.notes && (
+                            <p className="mt-3 rounded-[6px] border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-sm text-amber-100">
+                              Kitchen note: {order.notes}
+                            </p>
+                          )}
+
+                          {/* Expandable Status History */}
+                          <div className="mt-4 border-t border-champagne/10 pt-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleHistory(order.id)}
+                              className="cursor-pointer text-xs uppercase tracking-[0.18em] text-ivory-dim hover:text-champagne-light"
+                            >
+                              {histOpen ? "Hide" : "Show"} Status History (
+                              {order.history?.length ?? 0})
+                            </button>
+
+                            {histOpen && order.history?.length > 0 && (
+                              <ul className="mt-3 space-y-1.5 text-xs text-ivory/80">
+                                {order.history.map((h) => (
+                                  <li
+                                    key={h.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] bg-noir px-3 py-2"
+                                  >
+                                    <span>
+                                      {h.fromStatus ? `${h.fromStatus} → ` : ""}
+                                      <strong className="font-medium text-champagne-light">
+                                        {h.toStatus}
+                                      </strong>{" "}
+                                      · {h.changedByName} ({h.changedByRole})
+                                    </span>
+                                    <span className="text-ivory-dim">
+                                      {formatDateTime(h.createdAt)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

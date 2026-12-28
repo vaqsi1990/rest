@@ -223,6 +223,7 @@
     "backHome": "Back to Home",
     "status": {
       "new": "New",
+      "accepted": "Accepted",
       "preparing": "Preparing",
       "ready": "Ready",
       "served": "Served",

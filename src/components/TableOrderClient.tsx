@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
 import { formatPrice, pickLocalizedText } from "@/lib/menu-helpers";
+import { normalizeOrderStatus } from "@/lib/order-workflow";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 
 type OrderMenuItem = {
@@ -42,16 +43,22 @@ type TrackedOrder = {
 };
 
 const CATEGORIES = ["all", "starters", "mains", "desserts", "drinks"] as const;
-const PROGRESS_STEPS = ["new", "preparing", "ready", "served"] as const;
+const PROGRESS_STEPS = [
+  "NEW",
+  "ACCEPTED",
+  "PREPARING",
+  "READY",
+  "SERVED",
+] as const;
 type CategoryFilter = (typeof CATEGORIES)[number];
 
 const STATUS_BADGE: Record<string, string> = {
-  new: "border-champagne/50 bg-champagne/20 text-champagne-light",
-  preparing: "border-sky-400/40 bg-sky-500/15 text-sky-200",
-  ready: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
-  served: "border-ivory/25 bg-white/5 text-ivory/80",
-  paid: "border-ivory/25 bg-white/5 text-ivory/75",
-  cancelled: "border-red-400/40 bg-red-500/15 text-red-200",
+  NEW: "border-champagne/50 bg-champagne/20 text-champagne-light",
+  ACCEPTED: "border-amber-300/50 bg-amber-500/15 text-amber-200",
+  PREPARING: "border-sky-400/40 bg-sky-500/15 text-sky-200",
+  READY: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
+  SERVED: "border-ivory/25 bg-white/5 text-ivory/80",
+  CANCELLED: "border-red-400/40 bg-red-500/15 text-red-200",
 };
 
 export function TableOrderClient({
@@ -254,9 +261,10 @@ export function TableOrderClient({
     }
   }
 
-  const activeOrderCount = trackedOrders.filter(
-    (o) => o.status !== "paid" && o.status !== "cancelled"
-  ).length;
+  const activeOrderCount = trackedOrders.filter((o) => {
+    const s = normalizeOrderStatus(o.status);
+    return s !== "SERVED" && s !== "CANCELLED";
+  }).length;
 
   return (
     <div className="min-h-screen bg-noir pb-28 text-ivory">
@@ -320,25 +328,12 @@ export function TableOrderClient({
 
             <div className="space-y-4 pt-2">
               {trackedOrders.map((order) => {
+                const normalizedStatus = normalizeOrderStatus(order.status);
                 const stepIdx = PROGRESS_STEPS.indexOf(
-                  order.status as (typeof PROGRESS_STEPS)[number]
+                  normalizedStatus as (typeof PROGRESS_STEPS)[number]
                 );
-                const statusLabel = t(
-                  `status.${
-                    (
-                      [
-                        "new",
-                        "preparing",
-                        "ready",
-                        "served",
-                        "paid",
-                        "cancelled",
-                      ] as const
-                    ).includes(order.status as "new")
-                      ? order.status
-                      : "new"
-                  }`
-                );
+                const statusKey = normalizedStatus.toLowerCase();
+                const statusLabel = t(`status.${statusKey}`);
 
                 return (
                   <article
@@ -356,19 +351,17 @@ export function TableOrderClient({
                       </div>
                       <span
                         className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
-                          STATUS_BADGE[order.status] ?? STATUS_BADGE.new
+                          STATUS_BADGE[normalizedStatus] ?? STATUS_BADGE.NEW
                         }`}
                       >
                         {statusLabel}
                       </span>
                     </div>
 
-                    {order.status !== "cancelled" && (
-                      <div className="mt-4 grid grid-cols-4 gap-2">
+                    {normalizedStatus !== "CANCELLED" && (
+                      <div className="mt-4 grid grid-cols-5 gap-1.5">
                         {PROGRESS_STEPS.map((st, idx) => {
-                          const done =
-                            order.status === "paid" ||
-                            (stepIdx >= 0 && idx <= stepIdx);
+                          const done = stepIdx >= 0 && idx <= stepIdx;
                           return (
                             <div key={st} className="text-center">
                               <div
@@ -377,11 +370,11 @@ export function TableOrderClient({
                                 }`}
                               />
                               <p
-                                className={`mt-1.5 text-[11px] uppercase tracking-wider ${
+                                className={`mt-1.5 text-[9px] uppercase tracking-wider sm:text-[10px] ${
                                   done ? "text-champagne-light" : "text-ivory/40"
                                 }`}
                               >
-                                {t(`status.${st}`)}
+                                {t(`status.${st.toLowerCase()}`)}
                               </p>
                             </div>
                           );

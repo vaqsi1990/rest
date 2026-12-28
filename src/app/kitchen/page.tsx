@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { KitchenDisplay } from "@/components/kitchen/KitchenDisplay";
 import { KitchenLogin } from "@/components/kitchen/KitchenLogin";
-import { isKitchenAuthenticated } from "@/lib/admin-auth";
+import { getKitchenSession } from "@/lib/admin-auth";
 import { getSettings, getStorageMode, listTableOrders } from "@/lib/store";
 
 function KitchenLoading() {
@@ -20,8 +20,8 @@ function KitchenLoading() {
 
 async function KitchenGate() {
   await connection();
-  const authed = await isKitchenAuthenticated();
-  if (!authed) {
+  const session = await getKitchenSession();
+  if (!session) {
     return <KitchenLogin />;
   }
 
@@ -33,6 +33,7 @@ async function KitchenGate() {
   return (
     <KitchenDisplay
       initialOrders={orders}
+      staff={session}
       storage={getStorageMode()}
       restaurantName={settings.restaurantName}
     />

@@ -27,14 +27,17 @@ export const RESERVATION_STATUSES = [
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
 
 export const ORDER_STATUSES = [
-  "new",
-  "preparing",
-  "ready",
-  "served",
-  "paid",
-  "cancelled",
+  "NEW",
+  "ACCEPTED",
+  "PREPARING",
+  "READY",
+  "SERVED",
+  "CANCELLED",
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export const STAFF_ROLES = ["admin", "kitchen", "server"] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const menuItems = pgTable("menu_items", {
   id: serial("id").primaryKey(),
@@ -110,8 +113,16 @@ export const tableOrders = pgTable("table_orders", {
   guestName: varchar("guest_name", { length: 120 }),
   notes: text("notes"),
   locale: varchar("locale", { length: 5 }).default("ka").notNull(),
-  status: varchar("status", { length: 24 }).default("new").notNull(),
+  status: varchar("status", { length: 24 }).default("NEW").notNull(),
+  version: integer("version").default(1).notNull(),
   totalGel: numeric("total_gel", { precision: 10, scale: 2 }).notNull(),
+  acceptedAt: timestamp("accepted_at"),
+  preparingAt: timestamp("preparing_at"),
+  readyAt: timestamp("ready_at"),
+  servedAt: timestamp("served_at"),
+  cancelledAt: timestamp("cancelled_at"),
+  servedBy: varchar("served_by", { length: 80 }),
+  servedByRole: varchar("served_by_role", { length: 24 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -130,6 +141,19 @@ export const tableOrderItems = pgTable("table_order_items", {
   itemNameRu: text("item_name_ru").notNull(),
   unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
   quantity: integer("quantity").default(1).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const tableOrderStatusHistory = pgTable("table_order_status_history", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id")
+    .notNull()
+    .references(() => tableOrders.id, { onDelete: "cascade" }),
+  fromStatus: varchar("from_status", { length: 24 }),
+  toStatus: varchar("to_status", { length: 24 }).notNull(),
+  changedByName: varchar("changed_by_name", { length: 80 }).notNull(),
+  changedByRole: varchar("changed_by_role", { length: 24 }).notNull(),
+  note: text("note"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -168,6 +192,10 @@ export const restaurantSettings = pgTable("restaurant_settings", {
 export const adminSessions = pgTable("admin_sessions", {
   id: serial("id").primaryKey(),
   tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
+  role: varchar("role", { length: 24 }).default("admin").notNull(),
+  staffName: varchar("staff_name", { length: 80 })
+    .default("Administrator")
+    .notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   expiresAt: timestamp("expires_at").notNull(),
 });
@@ -184,6 +212,10 @@ export type TableOrder = typeof tableOrders.$inferSelect;
 export type NewTableOrder = typeof tableOrders.$inferInsert;
 export type TableOrderItem = typeof tableOrderItems.$inferSelect;
 export type NewTableOrderItem = typeof tableOrderItems.$inferInsert;
+export type TableOrderStatusHistory =
+  typeof tableOrderStatusHistory.$inferSelect;
+export type NewTableOrderStatusHistory =
+  typeof tableOrderStatusHistory.$inferInsert;
 export type RestaurantSettings = typeof restaurantSettings.$inferSelect;
 export type NewRestaurantSettings = typeof restaurantSettings.$inferInsert;
 export type AdminSession = typeof adminSessions.$inferSelect;

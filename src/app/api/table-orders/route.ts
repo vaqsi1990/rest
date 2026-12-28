@@ -116,7 +116,6 @@ export async function POST(request: Request) {
       guestName,
       notes,
       locale,
-      status: "new",
       items: resolvedItems,
     });
 

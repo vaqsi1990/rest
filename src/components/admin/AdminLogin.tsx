@@ -118,6 +118,7 @@ export function AdminLogin() {
         <div className="mt-8 border-t border-champagne/15 pt-6 text-center">
           <Link
             href="/"
+            prefetch={false}
             className="text-xs uppercase tracking-[0.22em] text-ivory-dim transition-colors hover:text-champagne-light"
           >
             ← Back to Website
