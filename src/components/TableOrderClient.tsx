@@ -183,7 +183,10 @@ export function TableOrderClient({
   const [tabSummary, setTabSummary] = useState<TabSummary | null>(null);
   const [recentOrders, setRecentOrders] = useState<TrackedOrder[]>([]);
   const [showTracker, setShowTracker] = useState(false);
-  const [serviceMsg, setServiceMsg] = useState<string | null>(null);
+  const [serviceMsg, setServiceMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
   const [callingService, setCallingService] = useState(false);
 
   // Feedback
@@ -191,9 +194,61 @@ export function TableOrderClient({
   const [feedbackComment, setFeedbackComment] = useState("");
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const tabEtagRef = useRef<string | null>(null);
   const cartHydratedRef = useRef(false);
+  const serviceMsgTimerRef = useRef<number | null>(null);
+
+  const showServiceMsg = useCallback(
+    (type: "success" | "error", text: string) => {
+      if (serviceMsgTimerRef.current !== null) {
+        window.clearTimeout(serviceMsgTimerRef.current);
+      }
+      setServiceMsg({ type, text });
+      serviceMsgTimerRef.current = window.setTimeout(() => {
+        setServiceMsg(null);
+        serviceMsgTimerRef.current = null;
+      }, 5000);
+    },
+    []
+  );
+
+  const clearStalePin = useCallback(() => {
+    setPin("");
+    setPinDraft("");
+    setPinLocked(true);
+    tabEtagRef.current = null;
+    try {
+      window.sessionStorage.removeItem(pinStorageKey);
+    } catch {
+      // ignore storage errors
+    }
+  }, [pinStorageKey]);
+
+  useEffect(() => {
+    return () => {
+      if (serviceMsgTimerRef.current !== null) {
+        window.clearTimeout(serviceMsgTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!reviewOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setReviewOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [reviewOpen]);
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
@@ -217,7 +272,7 @@ export function TableOrderClient({
               const menuItemId = Number(e.menuItemId);
               if (!Number.isInteger(menuItemId)) continue;
               const item = itemsById.get(menuItemId);
-              if (!item) continue;
+              if (!item || !isDishCurrentlyAvailable(item)) continue;
 
               const rawQty = Number(e.quantity);
               if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
@@ -327,7 +382,7 @@ export function TableOrderClient({
           summary?: TabSummary;
         };
         if (data.pinRequired) {
-          if (table.pinRequired) setPinLocked(true);
+          if (table.pinRequired) clearStalePin();
           return;
         }
         setTabOrders(data.orders ?? []);
@@ -337,7 +392,7 @@ export function TableOrderClient({
         // ignore network hiccup
       }
     },
-    [table.qrToken, table.pinRequired]
+    [table.qrToken, table.pinRequired, clearStalePin]
   );
 
   const hasActiveOrders =
@@ -437,7 +492,9 @@ export function TableOrderClient({
         item.nameEn.toLowerCase().includes(q) ||
         item.nameKa.toLowerCase().includes(q) ||
         item.nameRu.toLowerCase().includes(q) ||
-        item.descriptionEn.toLowerCase().includes(q)
+        item.descriptionEn.toLowerCase().includes(q) ||
+        item.descriptionKa.toLowerCase().includes(q) ||
+        item.descriptionRu.toLowerCase().includes(q)
       );
     });
   }, [items, category, dietFilter, search]);
@@ -524,6 +581,9 @@ export function TableOrderClient({
       return copy;
     });
 
+    const isRemovingLast =
+      targetQty <= 0 && key in cart && Object.keys(cart).length === 1;
+
     setCart((prev) => {
       if (targetQty <= 0) {
         if (!(key in prev)) return prev;
@@ -545,6 +605,10 @@ export function TableOrderClient({
         },
       };
     });
+
+    if (isRemovingLast) {
+      setReviewOpen(false);
+    }
   }
 
   function adjustLineQty(
@@ -608,14 +672,24 @@ export function TableOrderClient({
           type,
         }),
       });
-      if (!res.ok) {
-        setServiceMsg(t("serviceRequestError"));
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (res.status === 429) {
+        showServiceMsg("error", t("errorRateLimited"));
         return;
       }
-      setServiceMsg(t("serviceRequestSent"));
-      window.setTimeout(() => setServiceMsg(null), 5000);
+      if (res.status === 403 && data?.error === "invalid_pin") {
+        clearStalePin();
+        return;
+      }
+      if (!res.ok) {
+        showServiceMsg("error", t("serviceRequestError"));
+        return;
+      }
+      showServiceMsg("success", t("serviceRequestSent"));
     } catch {
-      setServiceMsg(t("serviceRequestError"));
+      showServiceMsg("error", t("serviceRequestError"));
     } finally {
       setCallingService(false);
     }
@@ -623,7 +697,43 @@ export function TableOrderClient({
 
   async function handlePlaceOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (cartLines.length === 0) return;
+
+    // Commit any pending typed quantities before sending the order
+    const hasDrafts = Object.keys(qtyDrafts).length > 0;
+    const effectiveLines = cartLines
+      .map((c) => {
+        const raw = qtyDrafts[c.key];
+        if (raw === undefined) return c;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          return { ...c, qty: 0 };
+        }
+        const clamped = Math.max(
+          c.item.minQuantity,
+          Math.min(c.item.maxQuantity, Math.floor(parsed))
+        );
+        return { ...c, qty: clamped };
+      })
+      .filter((c) => c.qty > 0);
+
+    if (hasDrafts) {
+      const nextCart: Record<string, CartEntry> = {};
+      for (const line of effectiveLines) {
+        nextCart[line.key] = {
+          menuItemId: line.item.id,
+          variantKey: line.variantKey,
+          modifierKeys: [...line.modifierKeys].sort(),
+          quantity: line.qty,
+        };
+      }
+      setCart(nextCart);
+      setQtyDrafts({});
+    }
+
+    if (effectiveLines.length === 0) {
+      setReviewOpen(false);
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -638,7 +748,7 @@ export function TableOrderClient({
           guestName,
           notes,
           locale,
-          items: cartLines.map((c) => ({
+          items: effectiveLines.map((c) => ({
             menuItemId: c.item.id,
             variantKey: c.variantKey,
             modifierKeys: c.modifierKeys,
@@ -650,6 +760,7 @@ export function TableOrderClient({
       const data = (await res.json().catch(() => null)) as {
         order?: TrackedOrder;
         error?: string;
+        itemName?: string;
       } | null;
 
       if (res.status === 429) {
@@ -657,8 +768,20 @@ export function TableOrderClient({
         return;
       }
       if (res.status === 403 && data?.error === "invalid_pin") {
-        setPinLocked(true);
+        clearStalePin();
         setReviewOpen(false);
+        return;
+      }
+      if (
+        data?.error === "dish_outside_schedule" ||
+        data?.error === "menu_item_unavailable" ||
+        data?.error === "invalid_quantity"
+      ) {
+        setError(
+          data.itemName
+            ? `${data.itemName}: ${t("errorGeneric")}`
+            : t("errorGeneric")
+        );
         return;
       }
       if (!res.ok || !data?.order) {
@@ -685,6 +808,7 @@ export function TableOrderClient({
     e.preventDefault();
     if (rating < 1 || rating > 5) return;
     setSendingFeedback(true);
+    setFeedbackError(null);
     try {
       const latestServed = allTrackedOrders.find(
         (o) => normalizeOrderStatus(o.status) === "SERVED"
@@ -701,9 +825,24 @@ export function TableOrderClient({
           comment: feedbackComment,
         }),
       });
-      if (res.ok) {
-        setFeedbackSubmitted(true);
+      const data = (await res.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (res.status === 429) {
+        setFeedbackError(t("errorRateLimited"));
+        return;
       }
+      if (res.status === 403 && data?.error === "invalid_pin") {
+        clearStalePin();
+        return;
+      }
+      if (!res.ok) {
+        setFeedbackError(t("errorGeneric"));
+        return;
+      }
+      setFeedbackSubmitted(true);
+    } catch {
+      setFeedbackError(t("errorGeneric"));
     } finally {
       setSendingFeedback(false);
     }
@@ -822,9 +961,13 @@ export function TableOrderClient({
         {serviceMsg && (
           <div
             role="status"
-            className="mb-6 rounded-[6px] border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-center text-sm text-emerald-200"
+            className={`mb-6 rounded-[6px] border px-4 py-3 text-center text-sm ${
+              serviceMsg.type === "error"
+                ? "border-red-400/40 bg-red-500/15 text-red-200"
+                : "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+            }`}
           >
-            {serviceMsg}
+            {serviceMsg.text}
           </div>
         )}
 
@@ -1054,6 +1197,11 @@ export function TableOrderClient({
                         placeholder={t("feedbackPlaceholder")}
                         className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3.5 py-2 text-sm text-ivory outline-none focus:border-champagne"
                       />
+                      {feedbackError && (
+                        <p className="rounded-[6px] border border-red-400/35 bg-red-500/10 px-4 py-2 text-center text-sm text-red-200">
+                          {feedbackError}
+                        </p>
+                      )}
                       <div className="flex justify-center">
                         <button
                           type="submit"

@@ -88,18 +88,20 @@ async function generateTableCardPng(
   ctx.strokeStyle = "rgba(184, 155, 106, 0.45)";
   ctx.strokeRect(46, 46, canvas.width - 92, canvas.height - 92);
 
+  const textMaxWidth = canvas.width - 140;
+
   ctx.fillStyle = "#d9c59e";
   ctx.textAlign = "center";
   ctx.font = "300 34px Georgia, serif";
-  ctx.fillText(restaurantName.toUpperCase(), canvas.width / 2, 128);
+  ctx.fillText(restaurantName.toUpperCase(), canvas.width / 2, 128, textMaxWidth);
 
   ctx.fillStyle = "#ede6da";
   ctx.font = "400 72px Georgia, serif";
-  ctx.fillText(`TABLE ${table.code}`, canvas.width / 2, 224);
+  ctx.fillText(`TABLE ${table.code}`, canvas.width / 2, 224, textMaxWidth);
 
   ctx.fillStyle = "#b89b6a";
   ctx.font = "300 26px sans-serif";
-  ctx.fillText(table.name.toUpperCase(), canvas.width / 2, 272);
+  ctx.fillText(table.name.toUpperCase(), canvas.width / 2, 272, textMaxWidth);
 
   const img = new window.Image();
   img.src = qrDataUrl;
@@ -117,19 +119,19 @@ async function generateTableCardPng(
 
   ctx.fillStyle = "#ede6da";
   ctx.font = "300 28px Georgia, serif";
-  ctx.fillText("Scan to View Menu & Order", canvas.width / 2, 896);
+  ctx.fillText("Scan to View Menu & Order", canvas.width / 2, 896, textMaxWidth);
 
   if (table.tablePin) {
     ctx.fillStyle = "#d9c59e";
     ctx.font = "500 26px monospace";
-    ctx.fillText(`TABLE PIN: ${table.tablePin}`, canvas.width / 2, 948);
+    ctx.fillText(`TABLE PIN: ${table.tablePin}`, canvas.width / 2, 948, textMaxWidth);
     ctx.fillStyle = "#8a847a";
     ctx.font = "300 18px sans-serif";
-    ctx.fillText("No app required • Instant table service", canvas.width / 2, 990);
+    ctx.fillText("No app required • Instant table service", canvas.width / 2, 990, textMaxWidth);
   } else {
     ctx.fillStyle = "#8a847a";
     ctx.font = "300 18px sans-serif";
-    ctx.fillText("No app required • Instant table service", canvas.width / 2, 948);
+    ctx.fillText("No app required • Instant table service", canvas.width / 2, 948, textMaxWidth);
   }
 
   return canvas.toDataURL("image/png");
@@ -161,7 +163,7 @@ export function TablesManager({
     () => "http://localhost:3000"
   );
   const baseUrl = (publicBaseUrl || browserOrigin).replace(/\/+$/, "");
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(baseUrl);
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?$/i.test(baseUrl);
 
   const [draft, setDraft] = useState<TableDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -369,7 +371,7 @@ export function TablesManager({
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
       win.document.write(
-        `<!doctype html><html><head><title>Table ${safeCode} QR</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:420px;width:100%;height:auto}</style></head><body><img src="${pngUrl}" onload="window.print()" /></body></html>`
+        `<!doctype html><html><head><title>Table ${safeCode} QR</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:420px;width:100%;height:auto}</style></head><body><img src="${pngUrl}" /><script>window.onload=function(){setTimeout(function(){window.print();},100);}</script></body></html>`
       );
       win.document.close();
     } catch {
