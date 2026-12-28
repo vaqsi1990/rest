@@ -1,0 +1,55 @@
+import { Suspense } from "react";
+import { AdminDashboard } from "@/components/admin/AdminDashboard";
+import { AdminLogin } from "@/components/admin/AdminLogin";
+import { isAdminAuthenticated } from "@/lib/admin-auth";
+import {
+  getSettings,
+  getStorageMode,
+  listMenuItems,
+  listReservations,
+} from "@/lib/store";
+
+function AdminLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-noir px-4">
+      <div className="text-center">
+        <span className="mx-auto block h-2.5 w-2.5 rotate-45 border border-champagne bg-champagne/40" />
+        <p className="mt-5 text-xs uppercase tracking-[0.3em] text-ivory-dim">
+          Loading Admin Console…
+        </p>
+      </div>
+    </div>
+  );
+}
+
+async function AdminGate() {
+  const authed = await isAdminAuthenticated();
+  if (!authed) {
+    return <AdminLogin />;
+  }
+
+  const [{ items: menuItems }, reservations, settings] = await Promise.all([
+    listMenuItems(),
+    listReservations(),
+    getSettings(),
+  ]);
+
+  return (
+    <AdminDashboard
+      initialData={{
+        storage: getStorageMode(),
+        menuItems,
+        reservations,
+        settings,
+      }}
+    />
+  );
+}
+
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<AdminLoading />}>
+      <AdminGate />
+    </Suspense>
+  );
+}

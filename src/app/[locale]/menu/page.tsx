@@ -1,0 +1,233 @@
+import type { Metadata } from "next";
+import Image from "next/image";
+import { hasLocale } from "next-intl";
+import { getTranslations, setRequestLocale } from "next-intl/server";
+import { notFound } from "next/navigation";
+import { Fragment } from "react";
+import { FlankedTitle } from "@/components/FlankedTitle";
+import { Footer } from "@/components/Footer";
+import { GridLines } from "@/components/GridLines";
+import { Navbar } from "@/components/Navbar";
+import { Reveal } from "@/components/Reveal";
+import { routing, type AppLocale } from "@/i18n/routing";
+import {
+  formatPrice,
+  GROUP_ORDER,
+  loadMenuItems,
+  normalizeCategory,
+  pickLocalizedText,
+  type LocalizedMenuItem,
+  type MenuGroupKey,
+} from "@/lib/menu";
+
+const BAND_IMAGES = [
+  "/images/signature-khachapuri.webp",
+  "/images/qvevri-wine.jpg",
+  "/images/private-cellar.jpg",
+] as const;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  if (!hasLocale(routing.locales, locale)) {
+    return {};
+  }
+  const t = await getTranslations({ locale, namespace: "Menu" });
+  return {
+    title: t("pageMetaTitle"),
+    description: t("pageMetaDescription"),
+  };
+}
+
+export default async function MenuPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  if (!hasLocale(routing.locales, locale)) {
+    notFound();
+  }
+
+  setRequestLocale(locale);
+  const appLocale = locale as AppLocale;
+
+  const [tMenu, tCat, tDb, { items, dbStatus }] = await Promise.all([
+    getTranslations("Menu"),
+    getTranslations("Categories"),
+    getTranslations("DbStatus"),
+    loadMenuItems(),
+  ]);
+
+  const buckets: Record<MenuGroupKey, LocalizedMenuItem[]> = {
+    starters: [],
+    mains: [],
+    desserts: [],
+    drinks: [],
+  };
+
+  for (const item of items) {
+    buckets[normalizeCategory(item.category)].push(item);
+  }
+
+  const groups = GROUP_ORDER.filter((key) => buckets[key].length > 0).map(
+    (key) => ({
+      key,
+      items: buckets[key],
+    })
+  );
+
+  return (
+    <div className="min-h-screen bg-noir text-ivory">
+      <Navbar />
+
+      <main>
+        {/* 1. Compact culinary hero banner */}
+        <section className="relative flex h-[48vh] max-h-[500px] min-h-[360px] items-center justify-center overflow-hidden bg-noir pt-20">
+          <Image
+            src="/images/chef-fire.webp"
+            alt=""
+            fill
+            priority
+            sizes="100vw"
+            className="pointer-events-none object-cover object-center opacity-60 brightness-[0.65] saturate-[0.9]"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-noir/45"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-noir/70 via-noir/20 to-noir"
+            aria-hidden="true"
+          />
+          <div
+            className="luxury-grain pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          />
+          <GridLines />
+
+          <div className="relative z-10 px-6 text-center">
+            <FlankedTitle
+              as="h1"
+              className="text-3xl tracking-[0.2em] sm:text-5xl sm:tracking-[0.28em] lg:text-6xl"
+            >
+              {tMenu("pageTitle")}
+            </FlankedTitle>
+          </div>
+        </section>
+
+        {/* 2. Full menu courses separated by full-bleed photography bands */}
+        {groups.map((group, idx) => {
+          const isLast = idx === groups.length - 1;
+          return (
+            <Fragment key={group.key}>
+              <section className="relative bg-noir py-24 sm:py-32">
+                <GridLines />
+
+                <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+                  <Reveal>
+                    <div className="text-center">
+                      <p className="script-eyebrow text-2xl sm:text-3xl">
+                        {tMenu(`groupScripts.${group.key}`)}
+                      </p>
+                      <div className="mt-2">
+                        <FlankedTitle
+                          as="h2"
+                          className="text-2xl tracking-[0.2em] sm:text-4xl sm:tracking-[0.28em]"
+                        >
+                          {tCat(group.key)}
+                        </FlankedTitle>
+                      </div>
+                    </div>
+                  </Reveal>
+
+                  <Reveal delay={80}>
+                    <div className="mt-16 grid gap-x-16 gap-y-10 md:grid-cols-2 xl:gap-x-20">
+                      {group.items.map((item) => {
+                        const name = pickLocalizedText(
+                          appLocale,
+                          item.nameKa,
+                          item.nameRu,
+                          item.nameEn
+                        );
+                        const description = pickLocalizedText(
+                          appLocale,
+                          item.descriptionKa,
+                          item.descriptionRu,
+                          item.descriptionEn
+                        );
+
+                        return (
+                          <article key={item.slug}>
+                            <div className="flex items-center gap-4">
+                              <h3 className="min-w-0 font-sans text-[15px] font-normal uppercase tracking-[0.18em] text-champagne-light sm:text-base">
+                                {name}
+                              </h3>
+                              <span
+                                className="double-rule min-w-8 flex-1"
+                                aria-hidden="true"
+                              />
+                              <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
+                                {formatPrice(item.priceGel)}{" "}
+                                {tMenu("currency")}
+                              </span>
+                            </div>
+
+                            <p className="mt-2.5 text-[15px] font-light leading-relaxed text-ivory/90 sm:text-base">
+                              {description}
+                            </p>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </Reveal>
+
+                  {isLast && (
+                    <div className="mt-20 flex justify-center">
+                      <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-ivory/50">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            dbStatus === "connected"
+                              ? "bg-emerald-400/70"
+                              : "bg-champagne/70"
+                          }`}
+                        />
+                        <span>
+                          {dbStatus === "connected"
+                            ? tDb("connected")
+                            : tDb("fallback")}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {!isLast && (
+                <div
+                  className="relative h-64 overflow-hidden sm:h-80 lg:h-[26rem]"
+                  aria-hidden="true"
+                >
+                  <Image
+                    src={BAND_IMAGES[idx % BAND_IMAGES.length]}
+                    alt=""
+                    fill
+                    sizes="100vw"
+                    className="object-cover object-center brightness-[0.8] saturate-[0.95]"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-noir/50 via-transparent to-noir/50" />
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+      </main>
+
+      <Footer locale={locale} currentPath="/menu" />
+    </div>
+  );
+}

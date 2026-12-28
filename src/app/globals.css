@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+:root {
+  --background: #0a0a0a;
+  --foreground: #ede6da;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-jost), var(--font-noto-georgian), system-ui, sans-serif;
+  --font-serif: var(--font-cormorant), var(--font-noto-serif-georgian), Georgia, serif;
+  --font-script: var(--font-marck), var(--font-noto-serif-georgian), cursive;
+}
+
+@theme {
+  --color-noir: #0a0a0a;
+  --color-noir-2: #111110;
+  --color-noir-3: #171614;
+  --color-ivory: #ede6da;
+  --color-ivory-dim: #b5ada0;
+  --color-muted: #8a847a;
+  --color-champagne: #b89b6a;
+  --color-champagne-light: #d9c59e;
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: dark;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-jost), var(--font-noto-georgian), system-ui, sans-serif;
+  font-weight: 300;
+}
+
+/* Subtle luxury scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0a0a0a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a2620;
+  border-radius: 0;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b89b6a;
+}
+
+@utility btn-lux {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  border: 1px solid var(--color-champagne);
+  border-radius: 6px;
+  padding: 0.95rem 2.25rem;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--color-ivory);
+  background-color: color-mix(in oklab, var(--color-noir) 40%, transparent);
+  transition:
+    background-color 400ms ease,
+    color 400ms ease,
+    border-color 400ms ease;
+
+  &:hover {
+    background-color: var(--color-champagne);
+    color: var(--color-noir);
+    border-color: var(--color-champagne);
+  }
+}
+
+@utility btn-lux-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  border: 1px solid var(--color-champagne);
+  border-radius: 6px;
+  padding: 0.95rem 2.25rem;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--color-ivory);
+  background-color: color-mix(in oklab, var(--color-champagne) 18%, var(--color-noir));
+  transition:
+    background-color 400ms ease,
+    color 400ms ease,
+    border-color 400ms ease;
+
+  &:hover {
+    background-color: var(--color-champagne);
+    border-color: var(--color-champagne);
+    color: var(--color-noir);
+  }
+}
+
+@utility eyebrow {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--color-champagne);
+}
+
+@utility double-rule {
+  height: 5px;
+  border-top: 1px solid color-mix(in oklab, var(--color-champagne) 55%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--color-champagne) 55%, transparent);
+}
+
+@utility script-eyebrow {
+  font-family: var(--font-script);
+  font-size: 1.75rem;
+  line-height: 1.25;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--color-champagne-light);
+}
+
+/* Tactile editorial grain overlay */
+.luxury-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+}
+
+/* Slow Ken Burns hero motion */
+@keyframes hero-kenburns {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-hero-bg {
+  animation: hero-kenburns 40s ease-in-out infinite;
+}
+
+/* Animated dropdown entrance */
+@keyframes dropdown-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-dropdown-in {
+  animation: dropdown-in 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Hero text slide entrance */
+@keyframes hero-text-in {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hero-text {
+  animation: hero-text-in 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Modal dialog entrance */
+@keyframes modal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modal-in 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hero-bg,
+  .animate-hero-text,
+  .animate-dropdown-in,
+  .animate-modal-in {
+    animation: none !important;
+  }
+
+  html {
+    scroll-behavior: auto;
+  }
+}
