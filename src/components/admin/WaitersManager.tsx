@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 import type { WaiterAccountRecord } from "@/lib/store";
 
 export function WaitersManager({
@@ -8,6 +9,7 @@ export function WaitersManager({
 }: {
   onToast: (type: "success" | "error", msg: string) => void;
 }) {
+  const [locale] = useStaffLocale();
   const [waiters, setWaiters] = useState<WaiterAccountRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -50,14 +52,29 @@ export function WaitersManager({
         message?: string;
       } | null;
       if (!res.ok || !d?.waiter) {
-        onToast("error", d?.message ?? "Could not create waiter account.");
+        onToast(
+          "error",
+          d?.message ??
+            tx(
+              locale,
+              "Could not create waiter account.",
+              "მიმტანის ანგარიშის შექმნა ვერ მოხერხდა."
+            )
+        );
         return;
       }
       setWaiters((prev) => [...prev, d.waiter!]);
       setUsername("");
       setFullName("");
       setPassword("");
-      onToast("success", `Waiter "${d.waiter.fullName}" created.`);
+      onToast(
+        "success",
+        tx(
+          locale,
+          `Waiter "${d.waiter.fullName}" created.`,
+          `მიმტანი „${d.waiter.fullName}“ შეიქმნა.`
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -74,13 +91,27 @@ export function WaitersManager({
       message?: string;
     } | null;
     if (!res.ok || !d?.waiter) {
-      onToast("error", d?.message ?? "Could not update waiter status.");
+      onToast(
+        "error",
+        d?.message ??
+          tx(
+            locale,
+            "Could not update waiter status.",
+            "მიმტანის სტატუსის განახლება ვერ მოხერხდა."
+          )
+      );
       return;
     }
     setWaiters((prev) => prev.map((x) => (x.id === w.id ? d.waiter! : x)));
     onToast(
       "success",
-      `${w.fullName} ${d.waiter.isActive ? "activated" : "deactivated (sessions revoked)"}.`
+      d.waiter.isActive
+        ? tx(locale, `${w.fullName} activated.`, `${w.fullName} გააქტიურდა.`)
+        : tx(
+            locale,
+            `${w.fullName} deactivated (sessions revoked).`,
+            `${w.fullName} გაითიშა (სესიები გაუქმდა).`
+          )
     );
   }
 
@@ -99,7 +130,15 @@ export function WaitersManager({
       message?: string;
     } | null;
     if (!res.ok || !d?.waiter) {
-      onToast("error", d?.message ?? "Could not update waiter account.");
+      onToast(
+        "error",
+        d?.message ??
+          tx(
+            locale,
+            "Could not update waiter account.",
+            "მიმტანის განახლება ვერ მოხერხდა."
+          )
+      );
       return;
     }
     setWaiters((prev) => prev.map((x) => (x.id === id ? d.waiter! : x)));
@@ -109,15 +148,23 @@ export function WaitersManager({
     onToast(
       "success",
       editPassword
-        ? "Waiter updated & password reset (old sessions signed out)."
-        : "Waiter updated."
+        ? tx(
+            locale,
+            "Waiter updated & password reset (old sessions signed out).",
+            "მიმტანი განახლდა და პაროლი შეიცვალა (ძველი სესიები დაიხურა)."
+          )
+        : tx(locale, "Waiter updated.", "მიმტანი განახლდა.")
     );
   }
 
   async function handleDelete(w: WaiterAccountRecord) {
     if (
       !window.confirm(
-        `Delete waiter account "${w.fullName}" (@${w.username})? Their active sessions will be removed.`
+        tx(
+          locale,
+          `Delete waiter account "${w.fullName}" (@${w.username})? Their active sessions will be removed.`,
+          `წავშალოთ მიმტანი „${w.fullName}“ (@${w.username})? მისი აქტიური სესიები წაიშლება.`
+        )
       )
     ) {
       return;
@@ -126,22 +173,39 @@ export function WaitersManager({
       method: "DELETE",
     });
     if (!res.ok) {
-      onToast("error", "Could not delete waiter account.");
+      onToast(
+        "error",
+        tx(
+          locale,
+          "Could not delete waiter account.",
+          "მიმტანის წაშლა ვერ მოხერხდა."
+        )
+      );
       return;
     }
     setWaiters((prev) => prev.filter((x) => x.id !== w.id));
-    onToast("success", `Waiter "${w.fullName}" deleted.`);
+    onToast(
+      "success",
+      tx(
+        locale,
+        `Waiter "${w.fullName}" deleted.`,
+        `მიმტანი „${w.fullName}“ წაიშალა.`
+      )
+    );
   }
 
   return (
     <div className="mx-auto mt-8 max-w-4xl space-y-6 rounded-[6px] border border-champagne/20 bg-noir-2 p-7 sm:p-10">
       <div>
         <h3 className="font-serif text-2xl font-light text-ivory">
-          Waiter Accounts (/waiter)
+          {tx(locale, "Waiter Accounts (/waiter)", "მიმტანების ანგარიშები (/waiter)")}
         </h3>
         <p className="mt-1 text-xs text-ivory-dim">
-          Each waiter signs in with their own username and password. Every served
-          order, call, and payment is tracked to that account.
+          {tx(
+            locale,
+            "Each waiter signs in with their own username and password. Every served order, call, and payment is tracked to that account.",
+            "თითოეული მიმტანი შედის საკუთარი სახელით და პაროლით. ყველა მიტანილი შეკვეთა, გამოძახება და გადახდა ფიქსირდება მის ანგარიშზე."
+          )}
         </p>
       </div>
 
@@ -151,12 +215,12 @@ export function WaitersManager({
       >
         <div>
           <label className="mb-1 block text-[11px] uppercase tracking-[0.16em] text-champagne">
-            Username
+            {tx(locale, "Username", "მომხმარებელი")}
           </label>
           <input
             type="text"
             required
-            placeholder="e.g., nino"
+            placeholder={tx(locale, "e.g., nino", "მაგ., nino")}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
@@ -164,12 +228,12 @@ export function WaitersManager({
         </div>
         <div>
           <label className="mb-1 block text-[11px] uppercase tracking-[0.16em] text-champagne">
-            Full Name
+            {tx(locale, "Full Name", "სახელი და გვარი")}
           </label>
           <input
             type="text"
             required
-            placeholder="e.g., Nino Beridze"
+            placeholder={tx(locale, "e.g., Nino Beridze", "მაგ., ნინო ბერიძე")}
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
@@ -177,13 +241,13 @@ export function WaitersManager({
         </div>
         <div>
           <label className="mb-1 block text-[11px] uppercase tracking-[0.16em] text-champagne">
-            Password
+            {tx(locale, "Password", "პაროლი")}
           </label>
           <input
             type="password"
             required
             minLength={4}
-            placeholder="Min 4 chars"
+            placeholder={tx(locale, "Min 4 chars", "მინ. 4 სიმბოლო")}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
@@ -194,16 +258,23 @@ export function WaitersManager({
           disabled={saving}
           className="btn-lux-solid cursor-pointer whitespace-nowrap px-4! py-2.5! disabled:opacity-50"
         >
-          {saving ? "Adding…" : "+ Add Waiter"}
+          {saving
+            ? tx(locale, "Adding…", "ემატება…")
+            : tx(locale, "+ Add Waiter", "+ მიმტანის დამატება")}
         </button>
       </form>
 
       {loading ? (
-        <p className="text-sm text-ivory-dim">Loading waiter accounts…</p>
+        <p className="text-sm text-ivory-dim">
+          {tx(locale, "Loading waiter accounts…", "იტვირთება…")}
+        </p>
       ) : waiters.length === 0 ? (
         <p className="text-sm text-ivory-dim">
-          No waiter accounts yet. Create one above so staff can sign in at
-          /waiter.
+          {tx(
+            locale,
+            "No waiter accounts yet. Create one above so staff can sign in at /waiter.",
+            "მიმტანების ანგარიშები ჯერ არ არის. შექმენით ზემოთ, რომ პერსონალმა შეძლოს /waiter-ზე შესვლა."
+          )}
         </p>
       ) : (
         <div className="divide-y divide-champagne/10 rounded-[6px] border border-champagne/15 bg-noir">
@@ -216,7 +287,7 @@ export function WaitersManager({
                 >
                   <div>
                     <label className="mb-1 block text-[11px] uppercase tracking-wider text-champagne">
-                      Full Name
+                      {tx(locale, "Full Name", "სახელი და გვარი")}
                     </label>
                     <input
                       type="text"
@@ -228,11 +299,11 @@ export function WaitersManager({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] uppercase tracking-wider text-champagne">
-                      New Password (optional)
+                      {tx(locale, "New Password (optional)", "ახალი პაროლი (არასავ.)")}
                     </label>
                     <input
                       type="password"
-                      placeholder="Leave blank to keep"
+                      placeholder={tx(locale, "Leave blank to keep", "ცარიელი = არ შეიცვლება")}
                       value={editPassword}
                       onChange={(e) => setEditPassword(e.target.value)}
                       className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
@@ -243,14 +314,14 @@ export function WaitersManager({
                       type="submit"
                       className="btn-lux-solid cursor-pointer px-4! py-2!"
                     >
-                      Save
+                      {tx(locale, "Save", "შენახვა")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
                       className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-2 text-xs uppercase tracking-wider text-ivory/75 hover:border-ivory/50"
                     >
-                      Cancel
+                      {tx(locale, "Cancel", "გაუქმება")}
                     </button>
                   </div>
                 </form>
@@ -271,7 +342,9 @@ export function WaitersManager({
                             : "border-red-400/35 bg-red-500/15 text-red-200"
                         }`}
                       >
-                        {w.isActive ? "Active" : "Inactive"}
+                        {w.isActive
+                          ? tx(locale, "Active", "აქტიური")
+                          : tx(locale, "Inactive", "გათიშული")}
                       </span>
                     </div>
                   </div>
@@ -285,21 +358,23 @@ export function WaitersManager({
                       }}
                       className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:bg-champagne/10"
                     >
-                      Edit / Reset PW
+                      {tx(locale, "Edit / Reset PW", "რედაქტ. / პაროლი")}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleToggleActive(w)}
                       className="cursor-pointer rounded-[6px] border border-amber-400/35 px-3 py-1.5 text-[11px] uppercase tracking-wider text-amber-200 hover:bg-amber-500/10"
                     >
-                      {w.isActive ? "Deactivate" : "Activate"}
+                      {w.isActive
+                        ? tx(locale, "Deactivate", "გათიშვა")
+                        : tx(locale, "Activate", "გააქტიურება")}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDelete(w)}
                       className="cursor-pointer rounded-[6px] border border-red-400/35 px-3 py-1.5 text-[11px] uppercase tracking-wider text-red-200 hover:bg-red-500/15"
                     >
-                      Delete
+                      {tx(locale, "Delete", "წაშლა")}
                     </button>
                   </div>
                 </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 import type { GuestReviewRecord } from "@/lib/store";
 
 export function ReviewsManager({
@@ -13,6 +14,8 @@ export function ReviewsManager({
   onToast: (type: "success" | "error", msg: string) => void;
   onUnauthorized: () => void;
 }) {
+  const [locale] = useStaffLocale();
+
   async function togglePublish(review: GuestReviewRecord) {
     const res = await fetch(`/api/admin/reviews/${review.id}`, {
       method: "PATCH",
@@ -24,7 +27,10 @@ export function ReviewsManager({
       return;
     }
     if (!res.ok) {
-      onToast("error", "Could not update review.");
+      onToast(
+        "error",
+        tx(locale, "Could not update review.", "შეფასების განახლება ვერ მოხერხდა.")
+      );
       return;
     }
     const d = (await res.json()) as { review: GuestReviewRecord };
@@ -32,13 +38,30 @@ export function ReviewsManager({
     onToast(
       "success",
       d.review.isPublished
-        ? "Review published to homepage."
-        : "Review hidden from homepage."
+        ? tx(
+            locale,
+            "Review published to homepage.",
+            "შეფასება გამოქვეყნდა მთავარ გვერდზე."
+          )
+        : tx(
+            locale,
+            "Review hidden from homepage.",
+            "შეფასება დაიმალა მთავარი გვერდიდან."
+          )
     );
   }
 
   async function handleDelete(review: GuestReviewRecord) {
-    if (!window.confirm("Delete this review permanently?")) return;
+    if (
+      !window.confirm(
+        tx(
+          locale,
+          "Delete this review permanently?",
+          "წავშალოთ ეს შეფასება სამუდამოდ?"
+        )
+      )
+    )
+      return;
     const res = await fetch(`/api/admin/reviews/${review.id}`, {
       method: "DELETE",
     });
@@ -47,17 +70,24 @@ export function ReviewsManager({
       return;
     }
     if (!res.ok) {
-      onToast("error", "Could not delete review.");
+      onToast(
+        "error",
+        tx(locale, "Could not delete review.", "შეფასების წაშლა ვერ მოხერხდა.")
+      );
       return;
     }
     onReviewsChange(reviews.filter((r) => r.id !== review.id));
-    onToast("success", "Review deleted.");
+    onToast("success", tx(locale, "Review deleted.", "შეფასება წაიშალა."));
   }
 
   if (reviews.length === 0) {
     return (
       <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
-        No guest feedback yet. Reviews submitted from table QR orders will appear here.
+        {tx(
+          locale,
+          "No guest feedback yet. Reviews submitted from table QR orders will appear here.",
+          "სტუმრების შეფასებები ჯერ არ არის. QR მენიუდან გაგზავნილი შეფასებები აქ გამოჩნდება."
+        )}
       </div>
     );
   }
@@ -76,12 +106,12 @@ export function ReviewsManager({
                 {"☆".repeat(Math.max(0, 5 - r.rating))}
               </span>
               <span className="text-xs uppercase tracking-wider text-ivory-dim">
-                Table {r.tableCode}
+                {tx(locale, "Table", "მაგიდა")} {r.tableCode}
                 {r.guestName ? ` · ${r.guestName}` : ""}
               </span>
               {r.isPublished && (
                 <span className="rounded-[4px] border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-emerald-200">
-                  Published
+                  {tx(locale, "Published", "გამოქვეყნებული")}
                 </span>
               )}
             </div>
@@ -98,14 +128,16 @@ export function ReviewsManager({
               onClick={() => togglePublish(r)}
               className="cursor-pointer rounded-[6px] border border-champagne/35 px-3 py-1.5 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
             >
-              {r.isPublished ? "Unpublish" : "Publish"}
+              {r.isPublished
+                ? tx(locale, "Unpublish", "დამალვა")
+                : tx(locale, "Publish", "გამოქვეყნება")}
             </button>
             <button
               type="button"
               onClick={() => handleDelete(r)}
               className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-1.5 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
             >
-              Delete
+              {tx(locale, "Delete", "წაშლა")}
             </button>
           </div>
         </article>

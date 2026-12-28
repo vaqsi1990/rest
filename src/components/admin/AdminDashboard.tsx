@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DIETARY_TAGS,
-  formatCategoryLabel,
   formatMenuItemPriceRange,
   formatPrice,
   formatQuantityLabel,
@@ -31,6 +30,18 @@ import type {
   TableOrderRecord,
   TableRecord,
 } from "@/lib/store";
+import { StaffLangToggle } from "@/components/StaffLangToggle";
+import {
+  staffCategoryLabel,
+  staffDishName,
+  staffModifierName,
+  staffOrderStatusLabel,
+  staffPieceUnit,
+  staffReservationStatusLabel,
+  staffVariantName,
+  tx,
+  useStaffLocale,
+} from "@/lib/staff-i18n";
 import { useUploadThing } from "@/lib/uploadthing";
 import { AdminAnalytics } from "./AdminAnalytics";
 import { PasswordManager } from "./PasswordManager";
@@ -226,8 +237,16 @@ function formatClock(iso: string | null): string {
   return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
-export function AdminDashboard({ initialData }: { initialData: InitialData }) {
+export function AdminDashboard({
+  initialData,
+  initialNowMs,
+}: {
+  initialData: InitialData;
+  initialNowMs: number;
+}) {
   const router = useRouter();
+  const [locale] = useStaffLocale();
+  const unit = staffPieceUnit(locale);
   const [tab, setTab] = useState<TabKey>("overview");
   const [menuItems, setMenuItems] = useState<MenuItemRecord[]>(
     initialData.menuItems
@@ -252,7 +271,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const [toast, setToast] = useState<ToastState>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(initialNowMs);
+  const ordersEtagRef = useRef<string | null>(null);
+  const callsEtagRef = useRef<string | null>(null);
 
   // Filters
   const [orderView, setOrderView] = useState<"orders" | "activity">("orders");
@@ -310,6 +331,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       }
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as InitialData;
+      ordersEtagRef.current = null;
+      callsEtagRef.current = null;
       setMenuItems(data.menuItems);
       setReservations(data.reservations);
       setTables(data.tables);
@@ -330,9 +353,6 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     const tick = window.setInterval(() => setNowMs(Date.now()), 30000);
     return () => window.clearInterval(tick);
   }, []);
-
-  const ordersEtagRef = useRef<string | null>(null);
-  const callsEtagRef = useRef<string | null>(null);
 
   // Visibility-aware polling (Vercel serverless friendly — no long-lived SSE lambdas)
   useEffect(() => {
@@ -387,6 +407,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       method: "PATCH",
     });
     if (res.ok) {
+      callsEtagRef.current = null;
       setServiceRequests((prev) =>
         prev.map((r) =>
           r.id === id ? { ...r, status: "RESOLVED" as const } : r
@@ -410,6 +431,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       return;
     }
     const d = (await res.json()) as { order: TableOrderRecord };
+    ordersEtagRef.current = null;
     setOrders((prev) => prev.map((o) => (o.id === order.id ? d.order : o)));
     showToast(
       "success",
@@ -421,15 +443,22 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     const esc = (s: string) =>
       s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const rows = order.items
-      .map(
-        (it) =>
-          `<tr><td>${esc(formatQuantityLabel(it.quantity, it.pricingUnit, "pcs"))} ${esc(it.itemNameEn)}${it.variantLabelEn ? ` (${esc(it.variantLabelEn)})` : ""}${it.selectedModifiers?.length ? `<br><small>+ ${it.selectedModifiers.map((m) => esc(m.labelEn)).join(", ")}</small>` : ""}</td><td style="text-align:right">${(Number(it.unitPriceGel) * it.quantity).toFixed(2)} ₾</td></tr>`
-      )
+      .map((it) => {
+        const vRaw = staffVariantName(locale, it);
+        const mods = it.selectedModifiers?.length
+          ? `<br><small>+ ${it.selectedModifiers.map((m) => esc(staffModifierName(locale, m))).join(", ")}</small>`
+          : "";
+        return `<tr><td>${esc(formatQuantityLabel(it.quantity, it.pricingUnit, unit))} ${esc(staffDishName(locale, it))}${vRaw ? ` (${esc(vRaw)})` : ""}${mods}</td><td style="text-align:right">${(Number(it.unitPriceGel) * it.quantity).toFixed(2)} ₾</td></tr>`;
+      })
       .join("");
+    const heading =
+      order.orderType === "TAKEAWAY"
+        ? tx(locale, "TAKEAWAY", "თან წასაღები")
+        : `${tx(locale, "Table", "მაგიდა")} ${order.tableCode}`;
     const win = window.open("", "_blank", "width=380,height=650");
     if (!win) return;
     win.document.write(
-      `<!doctype html><html><head><title>Bill ${esc(order.orderNumber)}</title><style>body{font-family:monospace;width:72mm;margin:0 auto;padding:12px;color:#000}h1{font-size:18px;text-align:center;margin:0}table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}td{padding:4px 0;vertical-align:top}.tot{border-top:1px dashed #000;padding-top:6px;font-size:14px}</style></head><body><h1>${esc(settings.restaurantName)}</h1><p style="text-align:center;font-size:12px">${esc(order.orderType === "TAKEAWAY" ? "TAKEAWAY" : `Table ${order.tableCode}`)} · ${esc(order.orderNumber)}</p><table>${rows}</table><div class="tot"><div>Subtotal: ${order.subtotalGel} ₾</div>${order.serviceChargePercent > 0 ? `<div>Service (${order.serviceChargePercent}%): ${order.serviceChargeGel} ₾</div>` : ""}<div><b>TOTAL: ${order.totalGel} ₾</b></div></div><script>window.onload=function(){window.print();}</script></body></html>`
+      `<!doctype html><html><head><title>${esc(tx(locale, "Bill", "ანგარიში"))} ${esc(order.orderNumber)}</title><style>body{font-family:monospace;width:72mm;margin:0 auto;padding:12px;color:#000}h1{font-size:18px;text-align:center;margin:0}table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}td{padding:4px 0;vertical-align:top}.tot{border-top:1px dashed #000;padding-top:6px;font-size:14px}</style></head><body><h1>${esc(settings.restaurantName)}</h1><p style="text-align:center;font-size:12px">${esc(heading)} · ${esc(order.orderNumber)}</p><table>${rows}</table><div class="tot"><div>${esc(tx(locale, "Subtotal", "შუალედური ჯამი"))}: ${order.subtotalGel} ₾</div>${order.serviceChargePercent > 0 ? `<div>${esc(tx(locale, "Service", "მომსახურება"))} (${order.serviceChargePercent}%): ${order.serviceChargeGel} ₾</div>` : ""}<div><b>${esc(tx(locale, "TOTAL", "ჯამი"))}: ${order.totalGel} ₾</b></div></div><script>window.onload=function(){window.print();}</script></body></html>`
     );
     win.document.close();
   }
@@ -557,6 +586,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         message?: string;
       } | null;
       if (res.status === 409) {
+        ordersEtagRef.current = null;
         showToast("error", data?.message ?? "Order already updated.");
         await refreshAll(true);
         return;
@@ -565,6 +595,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         showToast("error", data?.message ?? "Could not update order status.");
         return;
       }
+      ordersEtagRef.current = null;
       setOrders((prev) =>
         prev.map((o) => (o.id === order.id ? data.order! : o))
       );
@@ -596,6 +627,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         showToast("error", d?.message ?? "Could not delete order.");
         return;
       }
+      ordersEtagRef.current = null;
       setOrders((prev) => prev.filter((o) => o.id !== order.id));
       showToast("success", `Order ${order.orderNumber} deleted.`);
     } catch {
@@ -1030,25 +1062,33 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   }
 
   const tabs: { key: TabKey; label: string; count?: number }[] = [
-    { key: "overview", label: "Overview" },
+    { key: "overview", label: tx(locale, "Overview", "მიმოხილვა") },
     {
       key: "orders",
-      label: "Orders",
+      label: tx(locale, "Orders", "შეკვეთები"),
       count: stats.activeOrders > 0 ? stats.activeOrders : undefined,
     },
-    { key: "tables", label: "Tables & QR", count: stats.totalTables },
+    {
+      key: "tables",
+      label: tx(locale, "Tables & QR", "მაგიდები და QR"),
+      count: stats.totalTables,
+    },
     {
       key: "reservations",
-      label: "Reservations",
+      label: tx(locale, "Reservations", "ჯავშნები"),
       count: stats.pendingRes > 0 ? stats.pendingRes : undefined,
     },
-    { key: "menu", label: "Menu", count: stats.totalMenu },
+    {
+      key: "menu",
+      label: tx(locale, "Menu", "მენიუ"),
+      count: stats.totalMenu,
+    },
     {
       key: "reviews",
-      label: "Reviews",
+      label: tx(locale, "Reviews", "შეფასებები"),
       count: reviews.length > 0 ? reviews.length : undefined,
     },
-    { key: "settings", label: "Settings" },
+    { key: "settings", label: tx(locale, "Settings", "პარამეტრები") },
   ];
 
   return (
@@ -1063,12 +1103,13 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                 {settings.restaurantName}
               </p>
               <p className="text-[11px] uppercase tracking-[0.24em] text-champagne">
-                Admin Console
+                {tx(locale, "Admin Console", "ადმინ პანელი")}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <StaffLangToggle />
             <span
               className={`rounded-[6px] border px-3 py-2 text-xs uppercase tracking-wider ${
                 sseConnected
@@ -1076,7 +1117,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   : "border-champagne/25 text-ivory/60"
               }`}
             >
-              {sseConnected ? "● Live" : "Syncing"}
+              {sseConnected
+                ? tx(locale, "● Live", "● ცოცხალი")
+                : tx(locale, "Syncing", "სინქრ.")}
             </span>
 
             <button
@@ -1085,16 +1128,18 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               disabled={isRefreshing}
               className="cursor-pointer rounded-[6px] border border-champagne/25 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light disabled:opacity-50"
             >
-              {isRefreshing ? "Refreshing…" : "Refresh"}
+              {isRefreshing
+                ? tx(locale, "Refreshing…", "განახლება…")
+                : tx(locale, "Refresh", "განახლება")}
             </button>
 
             <Link
-              href="/en"
+              href={locale === "ka" ? "/ka" : "/en"}
               prefetch={false}
               target="_blank"
               className="rounded-[6px] border border-champagne/25 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light"
             >
-              View Site ↗
+              {tx(locale, "View Site ↗", "საიტის ნახვა ↗")}
             </Link>
 
             <button
@@ -1102,7 +1147,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               onClick={handleLogout}
               className="cursor-pointer rounded-[6px] border border-red-400/30 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-red-200/90 transition-colors hover:border-red-400/70 hover:bg-red-500/10"
             >
-              Sign Out
+              {tx(locale, "Sign Out", "გასვლა")}
             </button>
           </div>
         </div>
@@ -1155,22 +1200,30 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           !settings.hasCustomKitchenPassword) && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">
             <p>
-              Security notice: You are still using a default password for{" "}
+              {tx(
+                locale,
+                "Security notice: You are still using a default password for",
+                "უსაფრთხოების შეტყობინება: ჯერ კიდევ იყენებთ ნაგულისხმევ პაროლს:"
+              )}{" "}
               <strong>
                 {!settings.hasCustomAdminPassword && !settings.hasCustomKitchenPassword
-                  ? "Admin and Kitchen"
+                  ? tx(locale, "Admin and Kitchen", "ადმინი და სამზარეულო")
                   : !settings.hasCustomAdminPassword
-                    ? "Admin"
-                    : "Kitchen"}
+                    ? tx(locale, "Admin", "ადმინი")
+                    : tx(locale, "Kitchen", "სამზარეულო")}
               </strong>
-              . Change it before launching to customers.
+              . {tx(
+                locale,
+                "Change it before launching to customers.",
+                "შეცვალეთ გაშვებამდე."
+              )}
             </p>
             <button
               type="button"
               onClick={() => setTab("settings")}
               className="cursor-pointer rounded-[6px] border border-red-300/50 px-3 py-1.5 text-xs uppercase tracking-wider text-red-100 hover:bg-red-400/20"
             >
-              Change Passwords
+              {tx(locale, "Change Passwords", "პაროლების შეცვლა")}
             </button>
           </div>
         )}
@@ -1183,11 +1236,11 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         {/* -------------------------------- OVERVIEW -------------------------------- */}
         {tab === "overview" && (
           <div className="space-y-8">
-            <AdminAnalytics orders={orders} />
+            <AdminAnalytics orders={orders} nowMs={nowMs} />
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  Active Table Orders
+                  {tx(locale, "Active Table Orders", "აქტიური შეკვეთები")}
                 </p>
                 <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
                   {stats.activeOrders}
@@ -1197,11 +1250,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   </span>
                 </p>
                 <p className="mt-2 text-sm text-ivory/70">
-                  {stats.newOrders} new
+                  {stats.newOrders} {tx(locale, "new", "ახალი")}
                   {stats.delayedOrders > 0 && (
                     <span className="text-red-300">
                       {" "}
-                      · {stats.delayedOrders} delayed
+                      · {stats.delayedOrders}{" "}
+                      {tx(locale, "delayed", "დაგვიანებული")}
                     </span>
                   )}{" "}
                   · {stats.orderRevenue} ₾
@@ -1210,7 +1264,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  QR Tables
+                  {tx(locale, "QR Tables", "QR მაგიდები")}
                 </p>
                 <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
                   {stats.activeTables}
@@ -1219,24 +1273,28 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     / {stats.totalTables}
                   </span>
                 </p>
-                <p className="mt-2 text-sm text-ivory/70">Accepting scans</p>
+                <p className="mt-2 text-sm text-ivory/70">
+                  {tx(locale, "Accepting scans", "იღებს შეკვეთებს")}
+                </p>
               </div>
 
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  Reservations
+                  {tx(locale, "Reservations", "ჯავშნები")}
                 </p>
                 <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
                   {stats.totalRes}
                 </p>
                 <p className="mt-2 text-sm text-ivory/70">
-                  {stats.pendingRes} pending · max {settings.maxPartySize} guests
+                  {stats.pendingRes} {tx(locale, "pending", "მოლოდინში")} ·{" "}
+                  {tx(locale, "max", "მაქს.")} {settings.maxPartySize}{" "}
+                  {tx(locale, "guests", "სტუმარი")}
                 </p>
               </div>
 
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  Menu Dishes
+                  {tx(locale, "Menu Dishes", "მენიუს კერძები")}
                 </p>
                 <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
                   {stats.availableMenu}
@@ -1245,7 +1303,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     / {stats.totalMenu}
                   </span>
                 </p>
-                <p className="mt-2 text-sm text-ivory/70">Visible on site</p>
+                <p className="mt-2 text-sm text-ivory/70">
+                  {tx(locale, "Visible on site", "ჩანს საიტზე")}
+                </p>
               </div>
             </div>
 
@@ -1253,20 +1313,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               <section className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="font-serif text-2xl font-light text-ivory">
-                    Recent QR Orders
+                    {tx(locale, "Recent QR Orders", "ბოლო QR შეკვეთები")}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setTab("orders")}
                     className="btn-lux cursor-pointer px-4! py-2!"
                   >
-                    All Orders
+                    {tx(locale, "All Orders", "ყველა შეკვეთა")}
                   </button>
                 </div>
 
                 {orders.length === 0 ? (
                   <p className="mt-6 rounded-[6px] border border-dashed border-champagne/20 py-10 text-center text-sm text-ivory-dim">
-                    No QR table orders yet.
+                    {tx(locale, "No QR table orders yet.", "QR შეკვეთები ჯერ არ არის.")}
                   </p>
                 ) : (
                   <div className="mt-4 divide-y divide-champagne/10">
@@ -1284,7 +1344,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                 ] ?? ORDER_STATUS_STYLES.NEW
                               }`}
                             >
-                              {o.status}
+                              {staffOrderStatusLabel(locale, o.status)}
                             </span>
                           </div>
                           <span className="text-sm text-ivory">
@@ -1295,7 +1355,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                           {o.items
                             .map(
                               (it) =>
-                                `${formatQuantityLabel(it.quantity, it.pricingUnit, "pcs")} ${it.itemNameEn}${it.variantLabelEn ? ` (${it.variantLabelEn})` : ""}`
+                                `${formatQuantityLabel(it.quantity, it.pricingUnit, unit)} ${staffDishName(locale, it)}${staffVariantName(locale, it) ? ` (${staffVariantName(locale, it)})` : ""}`
                             )
                             .join(", ")}
                         </p>
@@ -1308,20 +1368,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               <section className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="font-serif text-2xl font-light text-ivory">
-                    Recent Reservations
+                    {tx(locale, "Recent Reservations", "ბოლო ჯავშნები")}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setTab("reservations")}
                     className="btn-lux cursor-pointer px-4! py-2!"
                   >
-                    Manage All
+                    {tx(locale, "Manage All", "ყველას მართვა")}
                   </button>
                 </div>
 
                 {reservations.length === 0 ? (
                   <p className="mt-6 rounded-[6px] border border-dashed border-champagne/20 py-10 text-center text-sm text-ivory-dim">
-                    No reservations yet.
+                    {tx(locale, "No reservations yet.", "ჯავშნები ჯერ არ არის.")}
                   </p>
                 ) : (
                   <div className="mt-4 divide-y divide-champagne/10">
@@ -1340,11 +1400,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                 STATUS_STYLES[r.status] ?? STATUS_STYLES.pending
                               }`}
                             >
-                              {r.status}
+                              {staffReservationStatusLabel(locale, r.status)}
                             </span>
                           </div>
                           <p className="mt-0.5 text-xs text-ivory/70">
-                            {r.guests} guests · {formatDateTime(r.reservationDate)}
+                            {r.guests} {tx(locale, "guests", "სტუმარი")} ·{" "}
+                            {formatDateTime(r.reservationDate)}
                           </p>
                         </div>
                         {r.status === "pending" && (
@@ -1354,12 +1415,16 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                               patchReservation(
                                 r.id,
                                 { status: "confirmed" },
-                                `Confirmed ${r.guestName}.`
+                                tx(
+                                  locale,
+                                  `Confirmed ${r.guestName}.`,
+                                  `${r.guestName} დადასტურდა.`
+                                )
                               )
                             }
                             className="cursor-pointer rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
                           >
-                            Confirm
+                            {tx(locale, "Confirm", "დადასტურება")}
                           </button>
                         )}
                       </div>
@@ -1385,7 +1450,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                       : "border-champagne/25 text-ivory/75 hover:border-champagne"
                   }`}
                 >
-                  Orders ({orders.length})
+                  {tx(locale, "Orders", "შეკვეთები")} ({orders.length})
                 </button>
                 <button
                   type="button"
@@ -1396,7 +1461,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                       : "border-champagne/25 text-ivory/75 hover:border-champagne"
                   }`}
                 >
-                  Staff Activity ({activityFeed.length})
+                  {tx(locale, "Staff Activity", "პერსონალის აქტივობა")} ({activityFeed.length})
                 </button>
               </div>
 
@@ -1621,7 +1686,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                 onClick={() => printGuestBill(order)}
                                 className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-2 text-xs uppercase tracking-wider text-ivory/80 hover:border-champagne"
                               >
-                                Print Bill
+                                {tx(locale, "Print Bill", "ჩეკის ბეჭდვა")}
                               </button>
 
                               {status !== "CANCELLED" &&
@@ -1634,7 +1699,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                       }
                                       className="cursor-pointer rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3 py-2 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
                                     >
-                                      Paid Cash
+                                      {tx(locale, "Paid Cash", "ნაღდი")}
                                     </button>
                                     <button
                                       type="button"
@@ -1643,7 +1708,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                       }
                                       className="cursor-pointer rounded-[6px] border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs uppercase tracking-wider text-sky-200 hover:bg-sky-500/20"
                                     >
-                                      Paid Card
+                                      {tx(locale, "Paid Card", "ბარათი")}
                                     </button>
                                   </>
                                 )}
@@ -1656,7 +1721,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }
                                   className="cursor-pointer rounded-[6px] border border-champagne bg-champagne/20 px-3 py-2 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
                                 >
-                                  Accept Order
+                                  {tx(locale, "Accept Order", "მიღება")}
                                 </button>
                               )}
                               {status === "ACCEPTED" && (
@@ -1667,7 +1732,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }
                                   className="cursor-pointer rounded-[6px] border border-sky-400/50 bg-sky-500/20 px-3 py-2 text-xs uppercase tracking-wider text-sky-100 hover:bg-sky-500/35"
                                 >
-                                  Start Preparing
+                                  {tx(locale, "Start Preparing", "მომზადება")}
                                 </button>
                               )}
                               {status === "PREPARING" && (
@@ -1678,7 +1743,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }
                                   className="cursor-pointer rounded-[6px] border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs uppercase tracking-wider text-emerald-100 hover:bg-emerald-500/35"
                                 >
-                                  Mark as Ready
+                                  {tx(locale, "Mark as Ready", "მზადაა")}
                                 </button>
                               )}
                               {status === "READY" && (
@@ -1689,7 +1754,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }
                                   className="cursor-pointer rounded-[6px] border border-champagne bg-champagne px-3 py-2 text-xs uppercase tracking-wider text-noir hover:bg-champagne-light"
                                 >
-                                  Mark as Served
+                                  {tx(locale, "Mark as Served", "მიტანილია")}
                                 </button>
                               )}
                               {status !== "SERVED" && status !== "CANCELLED" && (
@@ -1700,7 +1765,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   }
                                   className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-2 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
                                 >
-                                  Cancel
+                                  {tx(locale, "Cancel", "გაუქმება")}
                                 </button>
                               )}
                               {status !== "SERVED" && (
@@ -1709,7 +1774,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                   onClick={() => handleDeleteOrder(order)}
                                   className="cursor-pointer rounded-[6px] border border-red-400/25 px-3 py-2 text-xs uppercase tracking-wider text-red-200/80 hover:bg-red-500/10"
                                 >
-                                  Delete
+                                  {tx(locale, "Delete", "წაშლა")}
                                 </button>
                               )}
                             </div>
@@ -1844,7 +1909,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                         : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
                     }`}
                   >
-                    {status}
+                    {staffReservationStatusLabel(locale, status)}
                   </button>
                 ))}
               </div>
@@ -1854,7 +1919,11 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   type="search"
                   value={resQuery}
                   onChange={(e) => setResQuery(e.target.value)}
-                  placeholder="Search name, email, phone…"
+                  placeholder={tx(
+                    locale,
+                    "Search name, email, phone…",
+                    "ძებნა: სახელი, ელ-ფოსტა, ტელ…"
+                  )}
                   className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:w-64"
                 />
                 <button
@@ -1862,14 +1931,18 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   onClick={() => setNewBookingOpen(true)}
                   className="btn-lux-solid cursor-pointer whitespace-nowrap px-5! py-2.5!"
                 >
-                  + New Booking
+                  {tx(locale, "+ New Booking", "+ ახალი ჯავშანი")}
                 </button>
               </div>
             </div>
 
             {filteredReservations.length === 0 ? (
               <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
-                No reservations match your filter.
+                {tx(
+                  locale,
+                  "No reservations match your filter.",
+                  "ფილტრის მიხედვით ჯავშნები არ მოიძებნა."
+                )}
               </div>
             ) : (
               <div className="space-y-4">
@@ -2076,7 +2149,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                         : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
                     }`}
                   >
-                    {formatCategoryLabel(cat)}
+                    {staffCategoryLabel(locale, cat)}
                   </button>
                 ))}
               </div>
@@ -2086,7 +2159,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   type="search"
                   value={menuQuery}
                   onChange={(e) => setMenuQuery(e.target.value)}
-                  placeholder="Search dishes…"
+                  placeholder={tx(locale, "Search dishes…", "კერძის ძებნა…")}
                   className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:w-56"
                 />
                 <button
@@ -2096,7 +2169,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   }
                   className="btn-lux-solid cursor-pointer whitespace-nowrap px-5! py-2.5!"
                 >
-                  + Add Dish
+                  {tx(locale, "+ Add Dish", "+ კერძის დამატება")}
                 </button>
               </div>
             </div>
@@ -2119,7 +2192,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             {item.nameEn}
                           </h3>
                           <span className="rounded-[4px] border border-champagne/25 px-2 py-0.5 text-[11px] uppercase tracking-wider text-ivory/75">
-                            {formatCategoryLabel(item.category)}
+                            {staffCategoryLabel(locale, item.category)}
                           </span>
                           <span className="font-sans text-base text-ivory">
                             {formatMenuItemPriceRange(item, "₾", "pc")}
@@ -2263,7 +2336,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                       }
                       className="h-4 w-4 accent-[#b89b6a]"
                     />
-                    <span>Takeaway Enabled</span>
+                    <span>{tx(locale, "Takeaway Enabled", "თან წასაღები ჩართულია")}</span>
                   </label>
                 </div>
               </div>
@@ -2271,7 +2344,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
                 <div className="sm:col-span-2 lg:col-span-1">
                   <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                    Restaurant Name
+                    {tx(locale, "Restaurant Name", "რესტორნის სახელი")}
                   </label>
                   <input
                     type="text"
@@ -2286,7 +2359,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
                 <div>
                   <label className="mb-1.5 block text-xs uppercase tracking-[0.2em] text-champagne">
-                    Phone Number
+                    {tx(locale, "Phone Number", "ტელეფონის ნომერი")}
                   </label>
                   <input
                     type="text"
@@ -2682,14 +2755,16 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
             </button>
 
             <h2 className="font-serif text-3xl font-light text-ivory">
-              {dishDraft.id ? "Edit Dish" : "Add New Dish"}
+              {dishDraft.id
+                ? tx(locale, "Edit Dish", "კერძის რედაქტირება")
+                : tx(locale, "Add New Dish", "ახალი კერძის დამატება")}
             </h2>
 
             <form onSubmit={handleSaveDish} className="mt-6 space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
-                    Category
+                    {tx(locale, "Category", "კატეგორია")}
                   </label>
                   <select
                     value={dishDraft.category}
@@ -2708,7 +2783,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
-                        {formatCategoryLabel(c)}
+                        {staffCategoryLabel(locale, c)}
                       </option>
                     ))}
                   </select>
@@ -3063,7 +3138,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
                 <div>
                   <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
-                    Station
+                    {tx(locale, "Station", "სადგური")}
                   </label>
                   <select
                     value={dishDraft.station}
@@ -3075,8 +3150,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
                   >
-                    <option value="kitchen">Kitchen (Food)</option>
-                    <option value="bar">Bar (Drinks)</option>
+                    <option value="kitchen">
+                      {tx(locale, "Kitchen (Food)", "სამზარეულო (კერძები)")}
+                    </option>
+                    <option value="bar">
+                      {tx(locale, "Bar (Drinks)", "ბარი (სასმელები)")}
+                    </option>
                   </select>
                 </div>
 

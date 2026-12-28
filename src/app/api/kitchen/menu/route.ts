@@ -12,6 +12,7 @@ export async function GET() {
     items: items.map((m) => ({
       id: m.id,
       nameEn: m.nameEn,
+      nameKa: m.nameKa,
       category: m.category,
       station: m.station,
       isAvailable: m.isAvailable,

@@ -1,3 +1,4 @@
+import { getRestaurantDateYMD } from "./menu-helpers";
 import type { OrderStatus } from "./order-workflow";
 import type {
   ReservationRecord,
@@ -41,27 +42,19 @@ export type WaiterOverviewStats = {
 };
 
 function isSameDay(isoOrDate: string, refDate: Date): boolean {
-  const d = new Date(isoOrDate);
-  if (Number.isNaN(d.getTime())) return false;
-  return (
-    d.getFullYear() === refDate.getFullYear() &&
-    d.getMonth() === refDate.getMonth() &&
-    d.getDate() === refDate.getDate()
-  );
+  const ymd = getRestaurantDateYMD(isoOrDate);
+  const refYmd = getRestaurantDateYMD(refDate);
+  return ymd !== null && refYmd !== null && ymd === refYmd;
 }
 
 export function isUpcomingOrTodayReservation(
   reservationDate: string,
   refDate: Date
 ): boolean {
-  const d = new Date(reservationDate);
-  if (Number.isNaN(d.getTime())) return false;
-  const startOfToday = new Date(
-    refDate.getFullYear(),
-    refDate.getMonth(),
-    refDate.getDate()
-  ).getTime();
-  return d.getTime() >= startOfToday - 2 * 60 * 60 * 1000;
+  const ymd = getRestaurantDateYMD(reservationDate);
+  const todayYmd = getRestaurantDateYMD(refDate);
+  if (!ymd || !todayYmd) return false;
+  return ymd >= todayYmd;
 }
 
 export function computeWaiterTablesSummary(

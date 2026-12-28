@@ -30,8 +30,11 @@ async function KitchenGate() {
     getSettings(),
   ]);
 
+  const now = new Date();
+
   return (
     <KitchenDisplay
+      initialNowMs={now.getTime()}
       initialOrders={orders}
       staff={session}
       restaurantName={settings.restaurantName}

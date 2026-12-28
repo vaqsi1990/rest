@@ -76,6 +76,7 @@ async function WaiterGate() {
 
   return (
     <WaiterDashboard
+      initialNowMs={now.getTime()}
       restaurantName={settings.restaurantName}
       initialData={{
         waiter: {

@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Ornament } from "@/components/Ornament";
+import { StaffLangToggle } from "@/components/StaffLangToggle";
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 
 export function AdminLogin() {
   const router = useRouter();
+  const [locale] = useStaffLocale();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -25,18 +28,36 @@ export function AdminLogin() {
       });
 
       if (response.status === 401) {
-        setError("Incorrect password. Please try again.");
+        setError(
+          tx(
+            locale,
+            "Incorrect password. Please try again.",
+            "არასწორი პაროლი. სცადეთ თავიდან."
+          )
+        );
         return;
       }
 
       if (!response.ok) {
-        setError("Unable to sign in right now. Please try again.");
+        setError(
+          tx(
+            locale,
+            "Unable to sign in right now. Please try again.",
+            "შესვლა ამჟამად ვერ ხერხდება. სცადეთ თავიდან."
+          )
+        );
         return;
       }
 
       router.refresh();
     } catch {
-      setError("Network error. Please try again.");
+      setError(
+        tx(
+          locale,
+          "Network error. Please try again.",
+          "ქსელის შეცდომა. სცადეთ თავიდან."
+        )
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -47,14 +68,22 @@ export function AdminLogin() {
       <div className="luxury-grain pointer-events-none absolute inset-0" aria-hidden="true" />
 
       <div className="relative z-10 w-full max-w-md rounded-[6px] border border-champagne/25 bg-noir-2 p-8 shadow-[0_32px_90px_rgba(0,0,0,0.75)] sm:p-10">
+        <div className="mb-4 flex justify-end">
+          <StaffLangToggle />
+        </div>
+
         <div className="text-center">
-          <p className="eyebrow">Management</p>
+          <p className="eyebrow">{tx(locale, "Management", "მართვა")}</p>
           <h1 className="mt-3 font-serif text-3xl font-light uppercase tracking-[0.2em] text-ivory sm:text-4xl">
-            Admin Console
+            {tx(locale, "Admin Console", "ადმინ პანელი")}
           </h1>
           <Ornament className="mt-5" />
           <p className="mt-5 text-[15px] font-light text-ivory/75">
-            Enter your administrator password to manage reservations, menu items, and restaurant settings.
+            {tx(
+              locale,
+              "Enter your administrator password to manage reservations, menu items, and restaurant settings.",
+              "შეიყვანეთ ადმინისტრატორის პაროლი ჯავშნების, მენიუსა და პარამეტრების სამართავად."
+            )}
           </p>
         </div>
 
@@ -64,7 +93,7 @@ export function AdminLogin() {
               htmlFor="admin-password"
               className="mb-2 block text-xs uppercase tracking-[0.2em] text-champagne"
             >
-              Password
+              {tx(locale, "Password", "პაროლი")}
             </label>
             <div className="relative">
               <input
@@ -74,13 +103,17 @@ export function AdminLogin() {
                 autoFocus
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password"
+                placeholder={tx(locale, "Enter password", "შეიყვანეთ პაროლი")}
                 className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-3 pr-12 text-base font-light text-ivory outline-none transition-colors placeholder:text-ivory/35 focus:border-champagne"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={
+                  showPassword
+                    ? tx(locale, "Hide password", "პაროლის დამალვა")
+                    : tx(locale, "Show password", "პაროლის ჩვენება")
+                }
                 className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer p-1 text-ivory/60 transition-colors hover:text-champagne-light"
               >
                 {showPassword ? (
@@ -111,7 +144,9 @@ export function AdminLogin() {
             disabled={isSubmitting}
             className="btn-lux-solid w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? "Signing In…" : "Sign In"}
+            {isSubmitting
+              ? tx(locale, "Signing In…", "შესვლა…")
+              : tx(locale, "Sign In", "შესვლა")}
           </button>
         </form>
 
@@ -121,7 +156,7 @@ export function AdminLogin() {
             prefetch={false}
             className="text-xs uppercase tracking-[0.22em] text-ivory-dim transition-colors hover:text-champagne-light"
           >
-            ← Back to Website
+            {tx(locale, "← Back to Website", "← ვებგვერდზე დაბრუნება")}
           </Link>
         </div>
       </div>

@@ -1,5 +1,9 @@
 import { after, NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import {
+  extractLocalHour,
+  parseRestaurantLocalDateMs,
+} from "@/lib/menu-helpers";
 import { getPublicSettings, loadPreorderMenuItems } from "@/lib/menu";
 import {
   escapeHtml,
@@ -97,18 +101,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const parsedDate = new Date(reservationDate);
-  if (Number.isNaN(parsedDate.getTime())) {
+  const parsedMs = parseRestaurantLocalDateMs(reservationDate);
+  if (Number.isNaN(parsedMs)) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
-  if (parsedDate.getTime() < Date.now() - 5 * 60 * 1000) {
+  if (parsedMs < Date.now() - 5 * 60 * 1000) {
     return NextResponse.json({ error: "past_date" }, { status: 400 });
   }
 
-  const hour = parsedDate.getHours();
+  const hour = extractLocalHour(reservationDate);
   if (
-    settings.openingHour < settings.closingHour &&
-    (hour < settings.openingHour || hour >= settings.closingHour)
+    hour === null ||
+    (settings.openingHour < settings.closingHour &&
+      (hour < settings.openingHour || hour >= settings.closingHour))
   ) {
     return NextResponse.json(
       {

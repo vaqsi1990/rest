@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/admin-auth";
-import { closeTableTab } from "@/lib/store";
+import { getAdminSession } from "@/lib/admin-auth";
+import { closeTableTabAtomic, NoUnpaidOrdersError } from "@/lib/store";
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const denied = await requireAdminApi();
-  if (denied) return denied;
+  const session = await getAdminSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
 
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -23,6 +25,26 @@ export async function POST(
   }
 
   const paymentMethod = body.paymentMethod === "card" ? "card" : "cash";
-  const count = await closeTableTab(id, paymentMethod);
-  return NextResponse.json({ ok: true, closedOrders: count, paymentMethod });
+  try {
+    const result = await closeTableTabAtomic(id, paymentMethod, {
+      actorName: session.staffName,
+      actorRole: "admin",
+    });
+    return NextResponse.json({
+      ok: true,
+      closedOrders: result.count,
+      totalGel: result.totalGel,
+      paymentMethod,
+    });
+  } catch (error) {
+    if (error instanceof NoUnpaidOrdersError) {
+      return NextResponse.json({
+        ok: true,
+        closedOrders: 0,
+        paymentMethod,
+      });
+    }
+    console.error("Failed to close table tab:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

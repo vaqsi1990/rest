@@ -4,7 +4,8 @@ import { UTApi } from "uploadthing/server";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { saveMediaAsset } from "@/lib/store";
 
-const MAX_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
+const MAX_BYTES_DB = 1.5 * 1024 * 1024; // 1.5 MB fallback for Postgres media_assets
+const MAX_BYTES_UPLOADTHING = 4 * 1024 * 1024; // 4 MB when UploadThing is configured
 
 function detectImageMime(buffer: Buffer): string | null {
   if (buffer.length < 12) return null;
@@ -57,9 +58,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_file" }, { status: 400 });
   }
 
-  if (file.size <= 0 || file.size > MAX_BYTES) {
+  const useUploadThing = Boolean(process.env.UPLOADTHING_TOKEN?.trim());
+  const maxBytes = useUploadThing ? MAX_BYTES_UPLOADTHING : MAX_BYTES_DB;
+  if (file.size <= 0 || file.size > maxBytes) {
     return NextResponse.json(
-      { error: "file_too_large", message: "Image must be 1.5 MB or smaller." },
+      {
+        error: "file_too_large",
+        message: useUploadThing
+          ? "Image must be 4 MB or smaller."
+          : "Image must be 1.5 MB or smaller.",
+      },
       { status: 400 }
     );
   }

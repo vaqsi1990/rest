@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin-auth";
 import { normalizeOrderStatus, ORDER_STATUSES } from "@/lib/order-workflow";
 import {
+  AlreadyPaidError,
   CompletedOrderDeleteError,
   deleteTableOrder,
   ForbiddenRoleError,
   InvalidTransitionError,
-  markOrderPaid,
+  markOrderPaidAtomic,
   OrderConflictError,
   transitionTableOrderStatus,
 } from "@/lib/store";
@@ -47,11 +48,25 @@ export async function PATCH(
 
   if (body.paymentStatus === "PAID") {
     const method = body.paymentMethod === "card" ? "card" : "cash";
-    const paid = await markOrderPaid(id, method);
-    if (!paid) {
-      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    try {
+      const paid = await markOrderPaidAtomic(id, method, {
+        actorName: session.staffName,
+        actorRole: "admin",
+      });
+      if (!paid) {
+        return NextResponse.json({ error: "not_found" }, { status: 404 });
+      }
+      return NextResponse.json({ order: paid });
+    } catch (error) {
+      if (error instanceof AlreadyPaidError) {
+        return NextResponse.json(
+          { error: "already_paid", message: error.message },
+          { status: 409 }
+        );
+      }
+      console.error("Failed to mark order paid:", error);
+      return NextResponse.json({ error: "database_error" }, { status: 500 });
     }
-    return NextResponse.json({ order: paid });
   }
 
   if (

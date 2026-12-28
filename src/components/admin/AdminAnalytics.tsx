@@ -1,29 +1,39 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { getRestaurantDateYMD } from "@/lib/menu-helpers";
+import { staffDishName, tx, useStaffLocale } from "@/lib/staff-i18n";
 import type { TableOrderRecord } from "@/lib/store";
 
 type RangeKey = "today" | "7d" | "30d" | "all";
 
-function isWithinRange(iso: string, range: RangeKey): boolean {
+function isWithinRange(iso: string, range: RangeKey, nowMs: number): boolean {
   if (range === "all") return true;
   const ms = new Date(iso).getTime();
   if (Number.isNaN(ms)) return false;
-  const now = new Date();
   if (range === "today") {
-    return (
-      new Date(ms).toDateString() === now.toDateString()
-    );
+    const orderYmd = getRestaurantDateYMD(new Date(ms));
+    const todayYmd = getRestaurantDateYMD(new Date(nowMs));
+    return orderYmd !== null && todayYmd !== null && orderYmd === todayYmd;
   }
   const days = range === "7d" ? 7 : 30;
-  return ms >= Date.now() - days * 24 * 60 * 60 * 1000;
+  return ms >= nowMs - days * 24 * 60 * 60 * 1000;
 }
 
-export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
+export function AdminAnalytics({
+  orders,
+  nowMs,
+}: {
+  orders: TableOrderRecord[];
+  nowMs: number;
+}) {
+  const [locale] = useStaffLocale();
   const [range, setRange] = useState<RangeKey>("today");
 
   const stats = useMemo(() => {
-    const inRange = orders.filter((o) => isWithinRange(o.createdAt, range));
+    const inRange = orders.filter((o) =>
+      isWithinRange(o.createdAt, range, nowMs)
+    );
     const active = inRange.filter((o) => o.status !== "CANCELLED");
     const cancelled = inRange.filter((o) => o.status === "CANCELLED");
     const paid = active.filter((o) => o.paymentStatus === "PAID");
@@ -39,11 +49,19 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
     const unpaidSum = unpaid.reduce((s, o) => s + Number(o.totalGel), 0);
     const avgCheck = active.length > 0 ? revenue / active.length : 0;
 
-    const dishMap = new Map<string, { name: string; qty: number; revenue: number }>();
+    const dishMap = new Map<
+      string,
+      { nameEn: string; nameKa: string; qty: number; revenue: number }
+    >();
     for (const o of active) {
       for (const it of o.items) {
         const key = it.itemNameEn;
-        const prev = dishMap.get(key) ?? { name: key, qty: 0, revenue: 0 };
+        const prev = dishMap.get(key) ?? {
+          nameEn: it.itemNameEn,
+          nameKa: it.itemNameKa,
+          qty: 0,
+          revenue: 0,
+        };
         prev.qty += it.quantity;
         prev.revenue += Number(it.unitPriceGel) * it.quantity;
         dishMap.set(key, prev);
@@ -65,7 +83,7 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
       topDishes,
       filteredOrders: inRange,
     };
-  }, [orders, range]);
+  }, [orders, range, nowMs]);
 
   function exportCsv() {
     const header = [
@@ -111,10 +129,14 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-serif text-2xl font-light text-ivory">
-            Sales Report
+            {tx(locale, "Sales Report", "გაყიდვების რეპორტი")}
           </h2>
           <p className="text-xs text-ivory-dim">
-            Filter revenue, service charges, payment status, and top dishes.
+            {tx(
+              locale,
+              "Filter revenue, service charges, payment status, and top dishes.",
+              "გაფილტრეთ შემოსავალი, მომსახურების პროცენტი, გადახდები და პოპულარული კერძები."
+            )}
           </p>
         </div>
 
@@ -130,7 +152,13 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
                   : "border-champagne/20 text-ivory/75 hover:border-champagne"
               }`}
             >
-              {r === "today" ? "Today" : r === "all" ? "All Time" : r}
+              {r === "today"
+                ? tx(locale, "Today", "დღეს")
+                : r === "all"
+                  ? tx(locale, "All Time", "სულ")
+                  : r === "7d"
+                    ? tx(locale, "7d", "7 დღე")
+                    : tx(locale, "30d", "30 დღე")}
             </button>
           ))}
           <button
@@ -138,7 +166,7 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
             onClick={exportCsv}
             className="cursor-pointer rounded-[6px] border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
           >
-            Export CSV
+            {tx(locale, "Export CSV", "CSV ექსპორტი")}
           </button>
         </div>
       </div>
@@ -146,40 +174,41 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-[6px] border border-champagne/15 bg-noir p-4">
           <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
-            Total Revenue
+            {tx(locale, "Total Revenue", "ჯამური შემოსავალი")}
           </p>
           <p className="mt-1 font-serif text-3xl text-champagne-light">
             {stats.revenue} ₾
           </p>
           <p className="mt-1 text-xs text-ivory/65">
-            {stats.count} orders · {stats.cancelledCount} cancelled
+            {stats.count} {tx(locale, "orders", "შეკვეთა")} ·{" "}
+            {stats.cancelledCount} {tx(locale, "cancelled", "გაუქმებული")}
           </p>
         </div>
         <div className="rounded-[6px] border border-champagne/15 bg-noir p-4">
           <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
-            Paid / Unpaid
+            {tx(locale, "Paid / Unpaid", "გადახდილი / გადაუხდელი")}
           </p>
           <p className="mt-1 font-serif text-2xl text-emerald-200">
             {stats.paidSum} ₾
           </p>
           <p className="mt-1 text-xs text-amber-200">
-            Unpaid: {stats.unpaidSum} ₾
+            {tx(locale, "Unpaid", "გადაუხდელი")}: {stats.unpaidSum} ₾
           </p>
         </div>
         <div className="rounded-[6px] border border-champagne/15 bg-noir p-4">
           <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
-            Average Check
+            {tx(locale, "Average Check", "საშუალო ჩეკი")}
           </p>
           <p className="mt-1 font-serif text-3xl text-ivory">
             {stats.avgCheck} ₾
           </p>
           <p className="mt-1 text-xs text-ivory/65">
-            Service fee: {stats.serviceFee} ₾
+            {tx(locale, "Service fee", "მომსახურება")}: {stats.serviceFee} ₾
           </p>
         </div>
         <div className="rounded-[6px] border border-champagne/15 bg-noir p-4">
           <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
-            Subtotal (excl. fee)
+            {tx(locale, "Subtotal (excl. fee)", "ჯამი (მომსახ. გარეშე)")}
           </p>
           <p className="mt-1 font-serif text-3xl text-ivory">
             {stats.subtotal} ₾
@@ -190,15 +219,17 @@ export function AdminAnalytics({ orders }: { orders: TableOrderRecord[] }) {
       {stats.topDishes.length > 0 && (
         <div className="border-t border-champagne/10 pt-4">
           <p className="mb-2.5 text-xs uppercase tracking-[0.18em] text-champagne">
-            Top Selling Items
+            {tx(locale, "Top Selling Items", "ყველაზე გაყიდვადი კერძები")}
           </p>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {stats.topDishes.map((d) => (
               <div
-                key={d.name}
+                key={d.nameEn}
                 className="flex items-center justify-between rounded-[6px] border border-champagne/15 bg-noir px-3.5 py-2 text-sm"
               >
-                <span className="truncate text-ivory">{d.name}</span>
+                <span className="truncate text-ivory">
+                  {staffDishName(locale, d)}
+                </span>
                 <span className="shrink-0 pl-2 text-xs text-champagne-light">
                   {d.qty} · {d.revenue.toFixed(0)} ₾
                 </span>

@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Ornament } from "@/components/Ornament";
+import { StaffLangToggle } from "@/components/StaffLangToggle";
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 
 export function WaiterLogin() {
   const router = useRouter();
+  const [locale] = useStaffLocale();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -25,28 +28,58 @@ export function WaiterLogin() {
       });
 
       if (response.status === 429) {
-        setError("Too many sign-in attempts. Please wait a few minutes.");
+        setError(
+          tx(
+            locale,
+            "Too many sign-in attempts. Please wait a few minutes.",
+            "ზედმეტად ბევრი მცდელობა. გთხოვთ მოიცადოთ რამდენიმე წუთი."
+          )
+        );
         return;
       }
 
       if (response.status === 400) {
-        setError("Please enter both your username and password.");
+        setError(
+          tx(
+            locale,
+            "Please enter both your username and password.",
+            "გთხოვთ შეიყვანოთ მომხმარებლის სახელი და პაროლი."
+          )
+        );
         return;
       }
 
       if (response.status === 401) {
-        setError("Invalid username, password, or deactivated account.");
+        setError(
+          tx(
+            locale,
+            "Invalid username, password, or deactivated account.",
+            "არასწორი სახელი, პაროლი ან გათიშული ანგარიში."
+          )
+        );
         return;
       }
 
       if (!response.ok) {
-        setError("Unable to sign in right now. Please try again.");
+        setError(
+          tx(
+            locale,
+            "Unable to sign in right now. Please try again.",
+            "შესვლა ამჟამად ვერ ხერხდება. სცადეთ თავიდან."
+          )
+        );
         return;
       }
 
       router.refresh();
     } catch {
-      setError("Network error. Please try again.");
+      setError(
+        tx(
+          locale,
+          "Network error. Please try again.",
+          "ქსელის შეცდომა. სცადეთ თავიდან."
+        )
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -60,15 +93,22 @@ export function WaiterLogin() {
       />
 
       <div className="relative z-10 w-full max-w-md rounded-[6px] border border-champagne/25 bg-noir-2 p-8 shadow-2xl sm:p-10">
+        <div className="mb-4 flex justify-end">
+          <StaffLangToggle />
+        </div>
+
         <div className="text-center">
-          <p className="eyebrow">Front of House</p>
+          <p className="eyebrow">{tx(locale, "Front of House", "დარბაზი")}</p>
           <h1 className="mt-3 font-serif text-3xl font-light uppercase tracking-[0.2em] text-ivory sm:text-4xl">
-            Waiter Dashboard
+            {tx(locale, "Waiter Dashboard", "მიმტანის პანელი")}
           </h1>
           <Ornament className="mt-5" />
           <p className="mt-5 text-[15px] font-light text-ivory/75">
-            Sign in with your personal waiter account to serve orders, handle
-            calls, and manage tables.
+            {tx(
+              locale,
+              "Sign in with your personal waiter account to serve orders, handle calls, and manage tables.",
+              "შედით თქვენი მიმტანის ანგარიშით შეკვეთების მისატანად, გამოძახებებისა და მაგიდების სამართავად."
+            )}
           </p>
         </div>
 
@@ -78,7 +118,7 @@ export function WaiterLogin() {
               htmlFor="waiter-username"
               className="mb-2 block text-xs uppercase tracking-[0.2em] text-champagne"
             >
-              Username
+              {tx(locale, "Username", "მომხმარებლის სახელი")}
             </label>
             <input
               id="waiter-username"
@@ -88,7 +128,7 @@ export function WaiterLogin() {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g., waiter"
+              placeholder={tx(locale, "e.g., waiter", "მაგ., waiter")}
               className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-3 text-base font-light text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
             />
           </div>
@@ -98,7 +138,7 @@ export function WaiterLogin() {
               htmlFor="waiter-password"
               className="mb-2 block text-xs uppercase tracking-[0.2em] text-champagne"
             >
-              Password
+              {tx(locale, "Password", "პაროლი")}
             </label>
             <input
               id="waiter-password"
@@ -107,7 +147,7 @@ export function WaiterLogin() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
+              placeholder={tx(locale, "Enter password", "შეიყვანეთ პაროლი")}
               className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-3 text-base font-light text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
             />
           </div>
@@ -123,16 +163,19 @@ export function WaiterLogin() {
             disabled={isSubmitting}
             className="btn-lux-solid w-full cursor-pointer disabled:opacity-60"
           >
-            {isSubmitting ? "Signing In…" : "Open Waiter Dashboard"}
+            {isSubmitting
+              ? tx(locale, "Signing In…", "შესვლა…")
+              : tx(locale, "Open Waiter Dashboard", "მიმტანის პანელის გახსნა")}
           </button>
         </form>
 
         <div className="mt-8 border-t border-champagne/15 pt-6 text-center">
           <Link
             href="/"
+            prefetch={false}
             className="text-xs uppercase tracking-[0.2em] text-ivory-dim transition-colors hover:text-champagne-light"
           >
-            Back to Website
+            {tx(locale, "← Back to Website", "← ვებგვერდზე დაბრუნება")}
           </Link>
         </div>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 
 export function PasswordManager({
   hasCustomAdminPassword,
@@ -13,6 +14,7 @@ export function PasswordManager({
   onToast: (type: "success" | "error", msg: string) => void;
   onUpdated: (adminUpdated: boolean, kitchenUpdated: boolean) => void;
 }) {
+  const [locale] = useStaffLocale();
   const [currentAdminPassword, setCurrentAdminPassword] = useState("");
   const [newAdminPassword, setNewAdminPassword] = useState("");
   const [newKitchenPassword, setNewKitchenPassword] = useState("");
@@ -37,14 +39,29 @@ export function PasswordManager({
         updatedKitchen?: boolean;
       } | null;
       if (!res.ok) {
-        onToast("error", d?.message ?? "Could not update passwords.");
+        onToast(
+          "error",
+          d?.message ??
+            tx(
+              locale,
+              "Could not update passwords.",
+              "პაროლების განახლება ვერ მოხერხდა."
+            )
+        );
         return;
       }
       setCurrentAdminPassword("");
       setNewAdminPassword("");
       setNewKitchenPassword("");
       onUpdated(Boolean(d?.updatedAdmin), Boolean(d?.updatedKitchen));
-      onToast("success", "Passwords updated securely.");
+      onToast(
+        "success",
+        tx(
+          locale,
+          "Passwords updated securely.",
+          "პაროლები უსაფრთხოდ განახლდა."
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -57,19 +74,29 @@ export function PasswordManager({
     >
       <div>
         <h3 className="font-serif text-2xl font-light text-ivory">
-          Staff Passwords
+          {tx(locale, "Staff Passwords", "პერსონალის პაროლები")}
         </h3>
         <p className="mt-1 text-xs text-ivory-dim">
-          Stored as salted scrypt hashes in the database. Admin:{" "}
-          {hasCustomAdminPassword ? "Custom" : "Default (.env)"} · Kitchen:{" "}
-          {hasCustomKitchenPassword ? "Custom" : "Default (.env)"}
+          {tx(
+            locale,
+            "Stored as salted scrypt hashes in the database.",
+            "ინახება დაშიფრულად (scrypt) მონაცემთა ბაზაში."
+          )}{" "}
+          {tx(locale, "Admin", "ადმინი")}:{" "}
+          {hasCustomAdminPassword
+            ? tx(locale, "Custom", "შეცვლილი")
+            : tx(locale, "Default (.env)", "ნაგულისხმევი (.env)")}{" "}
+          · {tx(locale, "Kitchen", "სამზარეულო")}:{" "}
+          {hasCustomKitchenPassword
+            ? tx(locale, "Custom", "შეცვლილი")
+            : tx(locale, "Default (.env)", "ნაგულისხმევი (.env)")}
         </p>
       </div>
 
       <div className="grid gap-5 sm:grid-cols-3">
         <div>
           <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-            Current Admin Password
+            {tx(locale, "Current Admin Password", "მიმდინარე ადმინ პაროლი")}
           </label>
           <input
             type="password"
@@ -81,11 +108,11 @@ export function PasswordManager({
         </div>
         <div>
           <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-            New Admin Password
+            {tx(locale, "New Admin Password", "ახალი ადმინ პაროლი")}
           </label>
           <input
             type="password"
-            placeholder="Leave blank to keep"
+            placeholder={tx(locale, "Leave blank to keep", "ცარიელი = არ შეიცვლება")}
             value={newAdminPassword}
             onChange={(e) => setNewAdminPassword(e.target.value)}
             className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3.5 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
@@ -93,11 +120,11 @@ export function PasswordManager({
         </div>
         <div>
           <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-            New Kitchen Password
+            {tx(locale, "New Kitchen Password", "ახალი სამზარეულოს პაროლი")}
           </label>
           <input
             type="password"
-            placeholder="Leave blank to keep"
+            placeholder={tx(locale, "Leave blank to keep", "ცარიელი = არ შეიცვლება")}
             value={newKitchenPassword}
             onChange={(e) => setNewKitchenPassword(e.target.value)}
             className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3.5 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
@@ -111,7 +138,9 @@ export function PasswordManager({
           disabled={saving}
           className="btn-lux cursor-pointer disabled:opacity-50"
         >
-          {saving ? "Updating…" : "Update Passwords"}
+          {saving
+            ? tx(locale, "Updating…", "განახლება…")
+            : tx(locale, "Update Passwords", "პაროლების განახლება")}
         </button>
       </div>
     </form>

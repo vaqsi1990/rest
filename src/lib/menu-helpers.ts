@@ -443,6 +443,77 @@ export function normalizeTimeHHMM(raw: unknown): string | null {
   return trimmed;
 }
 
+export const RESTAURANT_TIMEZONE = "Asia/Tbilisi";
+const RESTAURANT_TZ_OFFSET = "+04:00";
+
+export function getRestaurantClockHHMM(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  let hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+  if (hh === "24") hh = "00";
+  return `${hh}:${mm}`;
+}
+
+export function getRestaurantDateYMD(input: Date | string): string | null {
+  let d: Date;
+  if (input instanceof Date) {
+    d = input;
+  } else {
+    const trimmed = input.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const ms = parseRestaurantLocalDateMs(trimmed);
+    if (Number.isNaN(ms)) return null;
+    d = new Date(ms);
+  }
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: RESTAURANT_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === "year")?.value;
+  const m = parts.find((p) => p.type === "month")?.value;
+  const day = parts.find((p) => p.type === "day")?.value;
+  return y && m && day ? `${y}-${m}-${day}` : null;
+}
+
+export function parseRestaurantLocalDateMs(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return Number.NaN;
+  const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  if (
+    !hasExplicitTz &&
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(trimmed)
+  ) {
+    const isoLike = trimmed.replace(" ", "T");
+    return Date.parse(`${isoLike}${RESTAURANT_TZ_OFFSET}`);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Date.parse(`${trimmed}T00:00:00${RESTAURANT_TZ_OFFSET}`);
+  }
+  return Date.parse(trimmed);
+}
+
+export function extractLocalHour(raw: string): number | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})/);
+  if (match && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+    const h = Number(match[1]);
+    return Number.isInteger(h) && h >= 0 && h <= 23 ? h : null;
+  }
+  const ms = parseRestaurantLocalDateMs(trimmed);
+  if (Number.isNaN(ms)) return null;
+  const hh = getRestaurantClockHHMM(new Date(ms)).slice(0, 2);
+  const h = Number(hh);
+  return Number.isInteger(h) ? h : null;
+}
+
 export function isDishCurrentlyAvailable(
   item: { availableFrom?: string | null; availableUntil?: string | null },
   now: Date = new Date()
@@ -451,9 +522,7 @@ export function isDishCurrentlyAvailable(
   const until = item.availableUntil;
   if (!from || !until) return true;
   if (!/^\d{2}:\d{2}$/.test(from) || !/^\d{2}:\d{2}$/.test(until)) return true;
-  const hh = String(now.getHours()).padStart(2, "0");
-  const mm = String(now.getMinutes()).padStart(2, "0");
-  const cur = `${hh}:${mm}`;
+  const cur = getRestaurantClockHHMM(now);
   if (from <= until) {
     return cur >= from && cur <= until;
   }

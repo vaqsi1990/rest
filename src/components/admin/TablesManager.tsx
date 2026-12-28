@@ -3,6 +3,7 @@
 import Image from "next/image";
 import QRCode from "qrcode";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { tx, useStaffLocale } from "@/lib/staff-i18n";
 import type { TableRecord } from "@/lib/store";
 
 type TableDraft = {
@@ -153,6 +154,7 @@ export function TablesManager({
   onToast: (type: "success" | "error", msg: string) => void;
   onUnauthorized: () => void;
 }) {
+  const [locale] = useStaffLocale();
   const browserOrigin = useSyncExternalStore(
     () => () => {},
     () => window.location.origin,
@@ -380,10 +382,10 @@ export function TablesManager({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-serif text-3xl font-light text-ivory">
-            Tables &amp; QR Codes
+            {tx(locale, "Tables & QR Codes", "მაგიდები და QR კოდები")}
           </h2>
           <p className="mt-1 text-sm text-ivory-dim">
-            High-contrast QR codes encoding{" "}
+            {tx(locale, "High-contrast QR codes encoding", "მაღალი კონტრასტის QR კოდები:")}{" "}
             <span className="font-mono text-xs text-champagne-light">
               {baseUrl}/table/…
             </span>
@@ -403,7 +405,7 @@ export function TablesManager({
           }
           className="btn-lux-solid cursor-pointer"
         >
-          + Add Table
+          {tx(locale, "+ Add Table", "+ მაგიდის დამატება")}
         </button>
       </div>
 
@@ -419,15 +421,18 @@ export function TablesManager({
             onClick={onOpenSettings}
             className="cursor-pointer rounded-[6px] border border-amber-300/50 px-3 py-1.5 text-xs uppercase tracking-wider text-amber-100 hover:bg-amber-400/20"
           >
-            Set Public URL
+            {tx(locale, "Set Public URL", "მისამართის მითითება")}
           </button>
         </div>
       )}
 
       {tables.length === 0 ? (
         <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
-          No tables yet. Click &ldquo;+ Add Table&rdquo; to create your first QR
-          code.
+          {tx(
+            locale,
+            'No tables yet. Click "+ Add Table" to create your first QR code.',
+            "მაგიდები ჯერ არ არის. დააჭირეთ „+ მაგიდის დამატება“."
+          )}
         </div>
       ) : (
         <div className="grid gap-6 md:grid-cols-2">
@@ -463,7 +468,9 @@ export function TablesManager({
                             : "border-ivory/20 bg-white/5 text-ivory/50"
                         }`}
                       >
-                        {table.isActive ? "Active" : "Paused"}
+                        {table.isActive
+                          ? tx(locale, "Active", "აქტიური")
+                          : tx(locale, "Paused", "შეჩერებული")}
                       </span>
                       {table.tablePin && (
                         <span className="rounded-[4px] border border-champagne/40 bg-champagne/10 px-2 py-0.5 font-mono text-[11px] text-champagne-light">
@@ -473,7 +480,7 @@ export function TablesManager({
                     </div>
                     <p className="mt-1 text-base text-ivory">{table.name}</p>
                     <p className="mt-0.5 text-sm text-ivory-dim">
-                      {table.seats} seats
+                      {table.seats} {tx(locale, "seats", "ადგილი")}
                     </p>
                     <p className="mt-2 truncate font-mono text-[11px] text-muted">
                       /table/{table.qrToken}
@@ -486,49 +493,51 @@ export function TablesManager({
                       onClick={() => handleCloseTab(table, "cash")}
                       className="cursor-pointer rounded-[6px] border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
                     >
-                      Close Tab (Cash)
+                      {tx(locale, "Close Tab (Cash)", "დახურვა (ნაღდი)")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleCloseTab(table, "card")}
                       className="cursor-pointer rounded-[6px] border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 text-xs uppercase tracking-wider text-sky-200 hover:bg-sky-500/20"
                     >
-                      Close Tab (Card)
+                      {tx(locale, "Close Tab (Card)", "დახურვა (ბარათი)")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleCopyUrl(table)}
                       className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/85 hover:border-champagne hover:text-champagne-light"
                     >
-                      Copy URL
+                      {tx(locale, "Copy URL", "ლინკის კოპირება")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDownloadPng(table)}
                       className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
                     >
-                      Download PNG
+                      {tx(locale, "Download PNG", "PNG ჩამოტვირთვა")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handlePrintCard(table)}
                       className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/85 hover:border-champagne"
                     >
-                      Print
+                      {tx(locale, "Print", "ბეჭდვა")}
                     </button>
                     <button
                       type="button"
                       onClick={() => toggleActive(table)}
                       className="cursor-pointer rounded-[6px] border border-ivory/20 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/70 hover:border-champagne/50"
                     >
-                      {table.isActive ? "Pause" : "Activate"}
+                      {table.isActive
+                        ? tx(locale, "Pause", "პაუზა")
+                        : tx(locale, "Activate", "გააქტიურება")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleRegenerate(table)}
                       className="cursor-pointer rounded-[6px] border border-amber-400/30 px-3 py-1.5 text-xs uppercase tracking-wider text-amber-200 hover:bg-amber-500/10"
                     >
-                      New QR
+                      {tx(locale, "New QR", "ახალი QR")}
                     </button>
                     <button
                       type="button"
@@ -544,14 +553,14 @@ export function TablesManager({
                       }
                       className="cursor-pointer rounded-[6px] border border-ivory/20 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/80 hover:border-champagne"
                     >
-                      Edit
+                      {tx(locale, "Edit", "რედაქტ.")}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDelete(table)}
                       className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-1.5 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
                     >
-                      Delete
+                      {tx(locale, "Delete", "წაშლა")}
                     </button>
                   </div>
                 </div>
@@ -583,13 +592,15 @@ export function TablesManager({
             </button>
 
             <h3 className="font-serif text-3xl font-light text-ivory">
-              {draft.id ? "Edit Table" : "Add Table"}
+              {draft.id
+                ? tx(locale, "Edit Table", "მაგიდის რედაქტირება")
+                : tx(locale, "Add Table", "მაგიდის დამატება")}
             </h3>
 
             <form onSubmit={handleSave} className="mt-6 space-y-5">
               <div>
                 <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                  Table Code
+                  {tx(locale, "Table Code", "მაგიდის კოდი")}
                 </label>
                 <input
                   type="text"
@@ -605,7 +616,7 @@ export function TablesManager({
 
               <div>
                 <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                  Table Name / Location
+                  {tx(locale, "Table Name / Location", "დასახელება / ზონა")}
                 </label>
                 <input
                   type="text"
@@ -620,7 +631,7 @@ export function TablesManager({
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                    Seats
+                    {tx(locale, "Seats", "ადგილები")}
                   </label>
                   <input
                     type="number"
@@ -636,7 +647,7 @@ export function TablesManager({
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                    Table PIN (optional)
+                    {tx(locale, "Table PIN (optional)", "მაგიდის PIN (არასავ.)")}
                   </label>
                   <input
                     type="text"
@@ -660,7 +671,11 @@ export function TablesManager({
                   }
                   className="h-4 w-4 accent-[#b89b6a]"
                 />
-                Active (accepting QR orders)
+                {tx(
+                  locale,
+                  "Active (accepting QR orders)",
+                  "აქტიური (იღებს QR შეკვეთებს)"
+                )}
               </label>
 
               <div className="flex justify-end gap-3 pt-2">
@@ -669,7 +684,7 @@ export function TablesManager({
                   onClick={() => setDraft(null)}
                   className="cursor-pointer rounded-[6px] border border-champagne/25 px-5 py-2.5 text-xs uppercase tracking-[0.2em] text-ivory/75 hover:border-champagne"
                 >
-                  Cancel
+                  {tx(locale, "Cancel", "გაუქმება")}
                 </button>
                 <button
                   type="submit"
@@ -677,10 +692,10 @@ export function TablesManager({
                   className="btn-lux-solid cursor-pointer disabled:opacity-60"
                 >
                   {saving
-                    ? "Saving…"
+                    ? tx(locale, "Saving…", "ინახება…")
                     : draft.id
-                      ? "Save Changes"
-                      : "Create Table"}
+                      ? tx(locale, "Save Changes", "შენახვა")
+                      : tx(locale, "Create Table", "შექმნა")}
                 </button>
               </div>
             </form>

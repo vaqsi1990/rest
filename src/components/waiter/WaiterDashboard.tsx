@@ -2,7 +2,27 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatPrice, formatQuantityLabel } from "@/lib/menu-helpers";
+import { StaffLangToggle } from "@/components/StaffLangToggle";
+import {
+  formatPrice,
+  formatQuantityLabel,
+  getRestaurantDateYMD,
+} from "@/lib/menu-helpers";
+import {
+  staffActionTypeLabel,
+  staffDishName,
+  staffElapsedLabel,
+  staffModifierName,
+  staffOrderStatusLabel,
+  staffPaymentMethodLabel,
+  staffPieceUnit,
+  staffRequestTypeLabel,
+  staffReservationStatusLabel,
+  staffTableStatusLabel,
+  staffVariantName,
+  tx,
+  useStaffLocale,
+} from "@/lib/staff-i18n";
 import type {
   ReservationRecord,
   ServiceRequestRecord,
@@ -34,52 +54,30 @@ type WaiterOverviewPayload = {
   activity: WaiterActivityRecord[];
 };
 
-const TABLE_STATUS_META: Record<
+const TABLE_STATUS_STYLE: Record<
   WaiterTableStatus,
-  { label: string; badge: string; card: string }
+  { badge: string; card: string }
 > = {
   AVAILABLE: {
-    label: "Available",
     badge: "border-ivory/20 bg-white/5 text-ivory/70",
     card: "border-champagne/18 bg-noir-2/80",
   },
   OCCUPIED: {
-    label: "Occupied",
     badge: "border-sky-400/40 bg-sky-500/15 text-sky-200",
     card: "border-sky-400/35 bg-noir-2",
   },
   RESERVED: {
-    label: "Reserved",
     badge: "border-champagne/50 bg-champagne/15 text-champagne-light",
     card: "border-champagne/40 bg-noir-2",
   },
   NEEDS_ATTENTION: {
-    label: "Needs Attention",
     badge: "border-amber-400/60 bg-amber-500/20 text-amber-200",
     card: "border-amber-400/55 bg-amber-500/5",
   },
   BILL_REQUESTED: {
-    label: "Bill Requested",
     badge: "border-red-400/60 bg-red-500/20 text-red-200",
     card: "border-red-400/55 bg-red-500/5",
   },
-};
-
-const REQUEST_LABELS: Record<string, string> = {
-  CALL_WAITER: "Waiter Called",
-  REQUEST_BILL_CASH: "Bill Requested (Cash)",
-  REQUEST_BILL_CARD: "Bill Requested (Card)",
-};
-
-const ACTION_LABELS: Record<string, string> = {
-  ORDER_SERVED: "Order Served",
-  REQUEST_ACCEPTED: "Request Accepted",
-  REQUEST_RESOLVED: "Request Resolved",
-  PAYMENT_RECORDED: "Payment Recorded",
-  TABLE_CLOSED: "Table Closed",
-  RESERVATION_SEATED: "Guests Seated",
-  RESERVATION_COMPLETED: "Reservation Completed",
-  TABLE_NOTE_UPDATED: "Table Note Updated",
 };
 
 function playChime() {
@@ -113,11 +111,11 @@ function formatClock(iso: string | null): string {
   return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatDateTime(iso: string | null): string {
+function formatDateTime(iso: string | null, locale: "en" | "ka"): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-GB", {
+  return d.toLocaleString(locale === "ka" ? "ka-GE" : "en-GB", {
     month: "short",
     day: "2-digit",
     hour: "2-digit",
@@ -125,38 +123,30 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
-function elapsedLabel(iso: string | null, nowMs: number): string {
-  if (!iso) return "—";
-  const ms = new Date(iso).getTime();
-  if (Number.isNaN(ms)) return "—";
-  const mins = Math.max(0, Math.floor((nowMs - ms) / 60000));
-  return mins === 0 ? "Just now" : `${mins}m ago`;
-}
-
-function isToday(iso: string): boolean {
-  const d = new Date(iso);
-  const now = new Date();
-  return (
-    !Number.isNaN(d.getTime()) &&
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
+function isToday(iso: string, nowMs: number): boolean {
+  const ymd = getRestaurantDateYMD(iso);
+  const todayYmd = getRestaurantDateYMD(new Date(nowMs));
+  return ymd !== null && todayYmd !== null && ymd === todayYmd;
 }
 
 export function WaiterDashboard({
   restaurantName,
   initialData,
+  initialNowMs,
 }: {
   restaurantName: string;
   initialData: WaiterOverviewPayload;
+  initialNowMs: number;
 }) {
   const router = useRouter();
+  const [locale] = useStaffLocale();
+  const unit = staffPieceUnit(locale);
+
   const [data, setData] = useState<WaiterOverviewPayload>(initialData);
   const [tab, setTab] = useState<TabKey>("ready");
   const [connected, setConnected] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(initialNowMs);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toast, setToast] = useState<{
@@ -164,7 +154,6 @@ export function WaiterDashboard({
     message: string;
   } | null>(null);
 
-  // Table details modal state
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [payMethodByTable, setPayMethodByTable] = useState<
@@ -297,13 +286,13 @@ export function WaiterDashboard({
   );
 
   const todayReservations = useMemo(
-    () => data.reservations.filter((r) => isToday(r.reservationDate)),
-    [data.reservations]
+    () => data.reservations.filter((r) => isToday(r.reservationDate, nowMs)),
+    [data.reservations, nowMs]
   );
 
   const upcomingReservations = useMemo(
-    () => data.reservations.filter((r) => !isToday(r.reservationDate)),
-    [data.reservations]
+    () => data.reservations.filter((r) => !isToday(r.reservationDate, nowMs)),
+    [data.reservations, nowMs]
   );
 
   async function handleServeOrder(order: TableOrderRecord) {
@@ -326,17 +315,33 @@ export function WaiterDashboard({
         message?: string;
       } | null;
       if (res.status === 409) {
-        showToast("error", body?.message ?? "Order was already served.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(locale, "Order was already served.", "შეკვეთა უკვე მიტანილია.")
+        );
         await syncOverview(true);
         return;
       }
       if (!res.ok) {
-        showToast("error", body?.message ?? "Could not mark order as served.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(
+              locale,
+              "Could not mark order as served.",
+              "სტატუსის განახლება ვერ მოხერხდა."
+            )
+        );
         return;
       }
       showToast(
         "success",
-        `Order ${order.orderNumber} (Table ${order.tableCode}) marked as SERVED.`
+        tx(
+          locale,
+          `Order ${order.orderNumber} (Table ${order.tableCode}) marked as SERVED.`,
+          `შეკვეთა ${order.orderNumber} (მაგიდა ${order.tableCode}) — მიტანილია.`
+        )
       );
       etagRef.current = null;
       await syncOverview(true);
@@ -365,15 +370,27 @@ export function WaiterDashboard({
         message?: string;
       } | null;
       if (!res.ok) {
-        showToast("error", body?.message ?? "Could not update request.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(locale, "Could not update request.", "მოთხოვნის განახლება ვერ მოხერხდა.")
+        );
         await syncOverview(true);
         return;
       }
       showToast(
         "success",
         action === "accept"
-          ? `Accepted request for Table ${req.tableCode}.`
-          : `Resolved request for Table ${req.tableCode}.`
+          ? tx(
+              locale,
+              `Accepted request for Table ${req.tableCode}.`,
+              `მოთხოვნა მიღებულია (მაგიდა ${req.tableCode}).`
+            )
+          : tx(
+              locale,
+              `Resolved request for Table ${req.tableCode}.`,
+              `მოთხოვნა დასრულებულია (მაგიდა ${req.tableCode}).`
+            )
       );
       etagRef.current = null;
       await syncOverview(true);
@@ -386,9 +403,14 @@ export function WaiterDashboard({
     order: TableOrderRecord,
     paymentMethod: "cash" | "card"
   ) {
+    const methodLabel = staffPaymentMethodLabel(locale, paymentMethod);
     if (
       !window.confirm(
-        `Confirm physical ${paymentMethod.toUpperCase()} payment of ${order.totalGel} ₾ for order ${order.orderNumber} (Table ${order.tableCode})?`
+        tx(
+          locale,
+          `Confirm physical ${paymentMethod.toUpperCase()} payment of ${order.totalGel} ₾ for order ${order.orderNumber} (Table ${order.tableCode})?`,
+          `დაადასტუროთ ${methodLabel} გადახდა ${order.totalGel} ₾ — შეკვეთა ${order.orderNumber} (მაგიდა ${order.tableCode})?`
+        )
       )
     ) {
       return;
@@ -413,13 +435,21 @@ export function WaiterDashboard({
         message?: string;
       } | null;
       if (!res.ok) {
-        showToast("error", body?.message ?? "Could not record payment.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(locale, "Could not record payment.", "გადახდის დაფიქსირება ვერ მოხერხდა.")
+        );
         await syncOverview(true);
         return;
       }
       showToast(
         "success",
-        `Recorded ${paymentMethod.toUpperCase()} payment (${order.totalGel} ₾).`
+        tx(
+          locale,
+          `Recorded ${paymentMethod.toUpperCase()} payment (${order.totalGel} ₾).`,
+          `გადახდა დაფიქსირდა: ${methodLabel} (${order.totalGel} ₾).`
+        )
       );
       etagRef.current = null;
       await syncOverview(true);
@@ -432,9 +462,14 @@ export function WaiterDashboard({
     summary: WaiterTableSummary,
     paymentMethod: "cash" | "card"
   ) {
+    const methodLabel = staffPaymentMethodLabel(locale, paymentMethod);
     if (
       !window.confirm(
-        `Close Table ${summary.table.code} tab? Mark all ${summary.unpaidOrderCount} unpaid order(s) totaling ${summary.unpaidTotalGel} ₾ as PAID (${paymentMethod.toUpperCase()})?`
+        tx(
+          locale,
+          `Close Table ${summary.table.code} tab? Mark all ${summary.unpaidOrderCount} unpaid order(s) totaling ${summary.unpaidTotalGel} ₾ as PAID (${paymentMethod.toUpperCase()})?`,
+          `დავხუროთ მაგიდა ${summary.table.code}? ${summary.unpaidOrderCount} გადაუხდელი შეკვეთა (${summary.unpaidTotalGel} ₾) მოინიშნება გადახდილად (${methodLabel}).`
+        )
       )
     ) {
       return;
@@ -460,13 +495,21 @@ export function WaiterDashboard({
         totalGel?: string;
       } | null;
       if (!res.ok) {
-        showToast("error", body?.message ?? "Could not close table tab.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(locale, "Could not close table tab.", "მაგიდის დახურვა ვერ მოხერხდა.")
+        );
         await syncOverview(true);
         return;
       }
       showToast(
         "success",
-        `Table ${summary.table.code} closed · ${body?.totalGel ?? summary.unpaidTotalGel} ₾ (${paymentMethod.toUpperCase()}).`
+        tx(
+          locale,
+          `Table ${summary.table.code} closed · ${body?.totalGel ?? summary.unpaidTotalGel} ₾ (${paymentMethod.toUpperCase()}).`,
+          `მაგიდა ${summary.table.code} დაიხურა · ${body?.totalGel ?? summary.unpaidTotalGel} ₾ (${methodLabel}).`
+        )
       );
       etagRef.current = null;
       await syncOverview(true);
@@ -488,10 +531,16 @@ export function WaiterDashboard({
         return;
       }
       if (!res.ok) {
-        showToast("error", "Could not save table note.");
+        showToast(
+          "error",
+          tx(locale, "Could not save table note.", "შენიშვნის შენახვა ვერ მოხერხდა.")
+        );
         return;
       }
-      showToast("success", "Table note saved.");
+      showToast(
+        "success",
+        tx(locale, "Table note saved.", "მაგიდის შენიშვნა შენახულია.")
+      );
       etagRef.current = null;
       await syncOverview(true);
     } finally {
@@ -503,9 +552,14 @@ export function WaiterDashboard({
     r: ReservationRecord,
     status: "seated" | "completed"
   ) {
+    const label = staffReservationStatusLabel(locale, status);
     if (
       !window.confirm(
-        `Mark ${r.guestName}'s reservation (${r.guests} guests) as ${status.toUpperCase()}?`
+        tx(
+          locale,
+          `Mark ${r.guestName}'s reservation (${r.guests} guests) as ${status.toUpperCase()}?`,
+          `მოვნიშნოთ ${r.guestName}-ის ჯავშანი (${r.guests} სტუმარი) როგორც „${label}“?`
+        )
       )
     ) {
       return;
@@ -525,10 +579,21 @@ export function WaiterDashboard({
         message?: string;
       } | null;
       if (!res.ok) {
-        showToast("error", body?.message ?? "Could not update reservation.");
+        showToast(
+          "error",
+          body?.message ??
+            tx(locale, "Could not update reservation.", "ჯავშნის განახლება ვერ მოხერხდა.")
+        );
         return;
       }
-      showToast("success", `${r.guestName} marked as ${status}.`);
+      showToast(
+        "success",
+        tx(
+          locale,
+          `${r.guestName} marked as ${status}.`,
+          `${r.guestName} — ${label}.`
+        )
+      );
       etagRef.current = null;
       await syncOverview(true);
     } finally {
@@ -548,36 +613,36 @@ export function WaiterDashboard({
     highlight?: "amber" | "emerald" | "red";
   }[] = [
     {
-      label: "Active Tables",
+      label: tx(locale, "Active Tables", "აქტიური მაგიდები"),
       value: `${data.stats.totalActiveTables}/${data.stats.totalTables}`,
       targetTab: "tables",
     },
     {
-      label: "Needs Attention",
+      label: tx(locale, "Needs Attention", "საჭიროებს ყურადღებას"),
       value: data.stats.tablesRequiringAttention,
       targetTab: "tables",
       highlight: data.stats.tablesRequiringAttention > 0 ? "amber" : undefined,
     },
     {
-      label: "Ready to Serve",
+      label: tx(locale, "Ready to Serve", "მზადაა მისატანად"),
       value: data.stats.ordersReadyToServe,
       targetTab: "ready",
       highlight: data.stats.ordersReadyToServe > 0 ? "emerald" : undefined,
     },
     {
-      label: "Open Waiter Calls",
+      label: tx(locale, "Open Waiter Calls", "გამოძახებები"),
       value: data.stats.openWaiterCalls,
       targetTab: "calls",
       highlight: data.stats.openWaiterCalls > 0 ? "amber" : undefined,
     },
     {
-      label: "Pending Bills",
+      label: tx(locale, "Pending Bills", "მოთხოვნილი ანგარიში"),
       value: data.stats.pendingBillRequests,
       targetTab: "calls",
       highlight: data.stats.pendingBillRequests > 0 ? "red" : undefined,
     },
     {
-      label: "Awaiting Seating",
+      label: tx(locale, "Awaiting Seating", "დასასმელი სტუმრები"),
       value: data.stats.reservationsAwaitingSeating,
       targetTab: "reservations",
     },
@@ -586,26 +651,30 @@ export function WaiterDashboard({
   const tabs: { key: TabKey; label: string; count?: number }[] = [
     {
       key: "ready",
-      label: "Ready to Serve",
+      label: tx(locale, "Ready to Serve", "მზადაა მისატანად"),
       count: data.stats.ordersReadyToServe || undefined,
     },
-    { key: "tables", label: "Tables", count: data.stats.totalTables },
+    {
+      key: "tables",
+      label: tx(locale, "Tables", "მაგიდები"),
+      count: data.stats.totalTables,
+    },
     {
       key: "calls",
-      label: "Calls & Bills",
+      label: tx(locale, "Calls & Bills", "გამოძახება და ანგარიში"),
       count: openRequests.length || undefined,
     },
     {
       key: "billing",
-      label: "Billing",
+      label: tx(locale, "Billing", "გადახდები"),
       count: billingTables.length || undefined,
     },
     {
       key: "reservations",
-      label: "Reservations",
+      label: tx(locale, "Reservations", "ჯავშნები"),
       count: data.stats.reservationsAwaitingSeating || undefined,
     },
-    { key: "activity", label: "My Activity" },
+    { key: "activity", label: tx(locale, "My Activity", "ჩემი აქტივობა") },
   ];
 
   function renderReservationCard(r: ReservationRecord) {
@@ -620,16 +689,17 @@ export function WaiterDashboard({
               {r.guestName}
             </h4>
             <span className="rounded-[4px] border border-champagne/30 px-2 py-0.5 text-[11px] uppercase tracking-wider text-ivory/80">
-              {r.status}
+              {staffReservationStatusLabel(locale, r.status)}
             </span>
             {r.tableNumber && (
               <span className="rounded-[4px] border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200">
-                Table {r.tableNumber}
+                {tx(locale, "Table", "მაგიდა")} {r.tableNumber}
               </span>
             )}
           </div>
           <p className="text-sm text-ivory/80">
-            {formatDateTime(r.reservationDate)} · {r.guests} guest(s) ·{" "}
+            {formatDateTime(r.reservationDate, locale)} · {r.guests}{" "}
+            {tx(locale, "guest(s)", "სტუმარი")} ·{" "}
             <a
               href={`tel:${r.phone}`}
               className="text-champagne-light underline decoration-champagne/40"
@@ -638,7 +708,9 @@ export function WaiterDashboard({
             </a>
           </p>
           {r.notes && (
-            <p className="text-xs italic text-amber-200/90">Note: {r.notes}</p>
+            <p className="text-xs italic text-amber-200/90">
+              {tx(locale, "Note", "შენიშვნა")}: {r.notes}
+            </p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -649,7 +721,7 @@ export function WaiterDashboard({
               onClick={() => void handleReservationAction(r, "seated")}
               className="btn-lux-solid cursor-pointer px-4! py-2.5! disabled:opacity-50"
             >
-              Mark Seated
+              {tx(locale, "Mark Seated", "დასმულია")}
             </button>
           )}
           {(r.status === "confirmed" || r.status === "seated") && (
@@ -659,7 +731,7 @@ export function WaiterDashboard({
               onClick={() => void handleReservationAction(r, "completed")}
               className="cursor-pointer rounded-[6px] border border-emerald-400/45 bg-emerald-500/15 px-4 py-2.5 text-xs uppercase tracking-[0.16em] text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
             >
-              Complete
+              {tx(locale, "Complete", "დასრულება")}
             </button>
           )}
         </div>
@@ -669,17 +741,17 @@ export function WaiterDashboard({
 
   return (
     <div className="min-h-screen bg-noir text-ivory">
-      {/* Sticky header */}
       <header className="sticky top-0 z-40 border-b border-champagne/15 bg-noir/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
           <div>
             <p className="eyebrow">{restaurantName}</p>
             <h1 className="font-serif text-2xl font-light tracking-[0.12em] text-ivory sm:text-3xl">
-              Waiter Dashboard
+              {tx(locale, "Waiter Dashboard", "მიმტანის პანელი")}
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <StaffLangToggle />
             <span className="rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-1.5 text-xs text-champagne-light">
               {data.waiter.fullName}
             </span>
@@ -693,7 +765,9 @@ export function WaiterDashboard({
               <span
                 className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-300" : "bg-red-300"}`}
               />
-              {connected ? "Live" : "Offline"}
+              {connected
+                ? tx(locale, "Live", "ცოცხალი")
+                : tx(locale, "Offline", "ოფლაინი")}
             </span>
             <button
               type="button"
@@ -704,7 +778,10 @@ export function WaiterDashboard({
                   : "border-ivory/20 text-ivory-dim"
               }`}
             >
-              Sound {soundEnabled ? "On" : "Off"}
+              {tx(locale, "Sound", "ხმა")}{" "}
+              {soundEnabled
+                ? tx(locale, "On", "ჩართ.")
+                : tx(locale, "Off", "გამორთ.")}
             </button>
             <button
               type="button"
@@ -712,14 +789,16 @@ export function WaiterDashboard({
               onClick={() => void syncOverview(true)}
               className="cursor-pointer rounded-[6px] border border-champagne/25 px-3 py-1.5 text-[11px] uppercase tracking-wider text-ivory/85 hover:border-champagne disabled:opacity-50"
             >
-              {isRefreshing ? "Syncing…" : "Refresh"}
+              {isRefreshing
+                ? tx(locale, "Syncing…", "განახლება…")
+                : tx(locale, "Refresh", "განახლება")}
             </button>
             <button
               type="button"
               onClick={() => void handleLogout()}
               className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-red-200 hover:bg-red-500/15"
             >
-              Sign Out
+              {tx(locale, "Sign Out", "გასვლა")}
             </button>
           </div>
         </div>
@@ -739,18 +818,25 @@ export function WaiterDashboard({
           </div>
         )}
 
-        {/* Urgent banner */}
         {(data.stats.ordersReadyToServe > 0 || openRequests.length > 0) && (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-amber-400/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
             <span>
               {data.stats.ordersReadyToServe > 0
-                ? `${data.stats.ordersReadyToServe} order(s) READY to serve`
+                ? tx(
+                    locale,
+                    `${data.stats.ordersReadyToServe} order(s) READY to serve`,
+                    `${data.stats.ordersReadyToServe} შეკვეთა მზადაა მისატანად`
+                  )
                 : ""}
               {data.stats.ordersReadyToServe > 0 && openRequests.length > 0
                 ? " · "
                 : ""}
               {openRequests.length > 0
-                ? `${openRequests.length} active table request(s)`
+                ? tx(
+                    locale,
+                    `${openRequests.length} active table request(s)`,
+                    `${openRequests.length} აქტიური მოთხოვნა`
+                  )
                 : ""}
             </span>
             <div className="flex gap-2">
@@ -760,7 +846,7 @@ export function WaiterDashboard({
                   onClick={() => setTab("ready")}
                   className="cursor-pointer rounded-[6px] border border-emerald-400/50 bg-emerald-500/20 px-3 py-1 text-xs uppercase tracking-wider text-emerald-100"
                 >
-                  View Ready
+                  {tx(locale, "View Ready", "მზა შეკვეთები")}
                 </button>
               )}
               {openRequests.length > 0 && (
@@ -769,14 +855,13 @@ export function WaiterDashboard({
                   onClick={() => setTab("calls")}
                   className="cursor-pointer rounded-[6px] border border-amber-300/50 bg-amber-500/20 px-3 py-1 text-xs uppercase tracking-wider text-amber-100"
                 >
-                  View Calls
+                  {tx(locale, "View Calls", "გამოძახებები")}
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {/* Overview cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {statCards.map((card) => (
             <button
@@ -803,7 +888,6 @@ export function WaiterDashboard({
           ))}
         </div>
 
-        {/* Navigation tabs */}
         <div className="mt-6 flex gap-2 overflow-x-auto border-b border-champagne/15 pb-3">
           {tabs.map((item) => (
             <button
@@ -832,17 +916,20 @@ export function WaiterDashboard({
           ))}
         </div>
 
-        {/* ------------------------------ READY TO SERVE ------------------------------ */}
+        {/* READY TO SERVE */}
         {tab === "ready" && (
           <section className="mt-6">
             {data.readyOrders.length === 0 ? (
               <div className="rounded-[6px] border border-champagne/15 bg-noir-2 p-10 text-center">
                 <p className="font-serif text-2xl font-light text-champagne-light">
-                  All caught up
+                  {tx(locale, "All caught up", "ყველა შეკვეთა მიტანილია")}
                 </p>
                 <p className="mt-2 text-sm text-ivory-dim">
-                  New orders marked READY by the kitchen will appear here
-                  automatically.
+                  {tx(
+                    locale,
+                    "New orders marked READY by the kitchen will appear here automatically.",
+                    "სამზარეულოდან მზა შეკვეთები აქ ავტომატურად გამოჩნდება."
+                  )}
                 </p>
               </div>
             ) : (
@@ -857,49 +944,59 @@ export function WaiterDashboard({
                         <div>
                           <p className="text-[11px] uppercase tracking-[0.18em] text-emerald-300">
                             {order.orderType === "TAKEAWAY"
-                              ? "Takeaway Pickup"
-                              : `Table ${order.tableCode}`}
+                              ? tx(locale, "Takeaway Pickup", "თან წასაღები")
+                              : `${tx(locale, "Table", "მაგიდა")} ${order.tableCode}`}
                           </p>
                           <h2 className="mt-1 font-serif text-2xl text-ivory">
                             {order.orderNumber}
                           </h2>
                         </div>
                         <div className="text-right text-xs text-ivory-dim">
-                          <p>Ready {formatClock(order.readyAt)}</p>
+                          <p>
+                            {tx(locale, "Ready", "მზადაა")}{" "}
+                            {formatClock(order.readyAt)}
+                          </p>
                           <p className="mt-0.5 font-medium text-amber-200">
-                            {elapsedLabel(order.readyAt ?? order.createdAt, nowMs)}
+                            {staffElapsedLabel(
+                              locale,
+                              order.readyAt ?? order.createdAt,
+                              nowMs
+                            )}
                           </p>
                         </div>
                       </div>
 
                       <ul className="mt-4 space-y-2 border-t border-champagne/15 pt-4 text-sm">
-                        {order.items.map((it) => (
-                          <li key={it.id} className="text-ivory/90">
-                            <span className="font-medium text-champagne-light">
-                              {formatQuantityLabel(it.quantity, it.pricingUnit, "pcs")}
-                            </span>{" "}
-                            {it.itemNameEn}
-                            {it.variantLabelEn && (
-                              <span className="text-ivory-dim">
-                                {" "}
-                                ({it.variantLabelEn})
-                              </span>
-                            )}
-                            {it.selectedModifiers.length > 0 && (
-                              <p className="pl-4 text-xs text-ivory-dim">
-                                +{" "}
-                                {it.selectedModifiers
-                                  .map((m) => m.labelEn)
-                                  .join(", ")}
-                              </p>
-                            )}
-                          </li>
-                        ))}
+                        {order.items.map((it) => {
+                          const vLabel = staffVariantName(locale, it);
+                          return (
+                            <li key={it.id} className="text-ivory/90">
+                              <span className="font-medium text-champagne-light">
+                                {formatQuantityLabel(it.quantity, it.pricingUnit, unit)}
+                              </span>{" "}
+                              {staffDishName(locale, it)}
+                              {vLabel && (
+                                <span className="text-ivory-dim">
+                                  {" "}
+                                  ({vLabel})
+                                </span>
+                              )}
+                              {it.selectedModifiers.length > 0 && (
+                                <p className="pl-4 text-xs text-ivory-dim">
+                                  +{" "}
+                                  {it.selectedModifiers
+                                    .map((m) => staffModifierName(locale, m))
+                                    .join(", ")}
+                                </p>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
 
                       {order.notes && (
                         <p className="mt-3 rounded-[6px] border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs italic text-amber-200">
-                          Note: {order.notes}
+                          {tx(locale, "Note", "შენიშვნა")}: {order.notes}
                         </p>
                       )}
                     </div>
@@ -911,8 +1008,8 @@ export function WaiterDashboard({
                       className="btn-lux-solid mt-5 w-full cursor-pointer py-3.5! text-sm! disabled:opacity-50"
                     >
                       {busyKey === `serve-${order.id}`
-                        ? "Marking…"
-                        : "MARK AS SERVED"}
+                        ? tx(locale, "Marking…", "ინიშნება…")
+                        : tx(locale, "MARK AS SERVED", "მიტანილია")}
                     </button>
                   </article>
                 ))}
@@ -921,11 +1018,11 @@ export function WaiterDashboard({
           </section>
         )}
 
-        {/* ---------------------------------- TABLES ---------------------------------- */}
+        {/* TABLES */}
         {tab === "tables" && (
           <section className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {data.tables.map((summary) => {
-              const meta = TABLE_STATUS_META[summary.status];
+              const style = TABLE_STATUS_STYLE[summary.status];
               return (
                 <button
                   key={summary.table.id}
@@ -934,7 +1031,7 @@ export function WaiterDashboard({
                     setSelectedTableId(summary.table.id);
                     setNoteDraft(summary.table.internalNote ?? "");
                   }}
-                  className={`flex cursor-pointer flex-col justify-between rounded-[6px] border p-5 text-left transition-colors hover:border-champagne ${meta.card}`}
+                  className={`flex cursor-pointer flex-col justify-between rounded-[6px] border p-5 text-left transition-colors hover:border-champagne ${style.card}`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -943,20 +1040,21 @@ export function WaiterDashboard({
                           {summary.table.code}
                         </h3>
                         <p className="text-xs text-ivory-dim">
-                          {summary.table.name} · {summary.table.seats} seats
+                          {summary.table.name} · {summary.table.seats}{" "}
+                          {tx(locale, "seats", "ადგილი")}
                         </p>
                       </div>
                       <span
-                        className={`rounded-[4px] border px-2 py-0.5 text-[10px] uppercase tracking-wider ${meta.badge}`}
+                        className={`rounded-[4px] border px-2 py-0.5 text-[10px] uppercase tracking-wider ${style.badge}`}
                       >
-                        {meta.label}
+                        {staffTableStatusLabel(locale, summary.status)}
                       </span>
                     </div>
 
                     <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
                       <div className="rounded-[4px] border border-champagne/10 bg-noir px-2.5 py-2">
                         <span className="block text-[10px] uppercase text-ivory-dim">
-                          Active Orders
+                          {tx(locale, "Active Orders", "აქტ. შეკვეთა")}
                         </span>
                         <span className="text-sm text-ivory">
                           {summary.activeOrderCount}
@@ -964,7 +1062,7 @@ export function WaiterDashboard({
                       </div>
                       <div className="rounded-[4px] border border-champagne/10 bg-noir px-2.5 py-2">
                         <span className="block text-[10px] uppercase text-ivory-dim">
-                          Unpaid Balance
+                          {tx(locale, "Unpaid Balance", "გადაუხდელი")}
                         </span>
                         <span className="text-sm text-champagne-light">
                           {summary.unpaidTotalGel} ₾
@@ -976,12 +1074,14 @@ export function WaiterDashboard({
                   <div className="mt-3 flex items-center justify-between text-[11px] text-ivory-dim">
                     <span>
                       {summary.latestOrderStatus
-                        ? `Latest: ${summary.latestOrderStatus}`
+                        ? `${tx(locale, "Latest", "ბოლო")}: ${staffOrderStatusLabel(locale, summary.latestOrderStatus)}`
                         : summary.todayReservation
-                          ? `Res: ${formatClock(summary.todayReservation.reservationDate)}`
-                          : "No active orders"}
+                          ? `${tx(locale, "Res", "ჯავშ.")}: ${formatClock(summary.todayReservation.reservationDate)}`
+                          : tx(locale, "No active orders", "შეკვეთა არ არის")}
                     </span>
-                    <span className="text-champagne">Details →</span>
+                    <span className="text-champagne">
+                      {tx(locale, "Details →", "დეტალები →")}
+                    </span>
                   </div>
                 </button>
               );
@@ -989,13 +1089,17 @@ export function WaiterDashboard({
           </section>
         )}
 
-        {/* ------------------------------ CALLS & BILLS ------------------------------ */}
+        {/* CALLS & BILLS */}
         {tab === "calls" && (
           <section className="mt-6 space-y-3">
             {openRequests.length === 0 ? (
               <div className="rounded-[6px] border border-champagne/15 bg-noir-2 p-10 text-center">
                 <p className="font-serif text-2xl font-light text-champagne-light">
-                  No open waiter calls or bill requests
+                  {tx(
+                    locale,
+                    "No open waiter calls or bill requests",
+                    "აქტიური გამოძახებები არ არის"
+                  )}
                 </p>
               </div>
             ) : (
@@ -1017,7 +1121,7 @@ export function WaiterDashboard({
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span className="font-serif text-2xl text-champagne-light">
-                          Table {req.tableCode}
+                          {tx(locale, "Table", "მაგიდა")} {req.tableCode}
                         </span>
                         <span
                           className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
@@ -1026,11 +1130,12 @@ export function WaiterDashboard({
                               : "border-red-400/45 bg-red-500/15 text-red-200"
                           }`}
                         >
-                          {REQUEST_LABELS[req.type] ?? req.type}
+                          {staffRequestTypeLabel(locale, req.type)}
                         </span>
                         {req.status === "ACCEPTED" && (
                           <span className="rounded-[4px] border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-200">
-                            Accepted by {req.assignedWaiterName}
+                            {tx(locale, "Accepted by", "მიიღო:")}{" "}
+                            {req.assignedWaiterName}
                           </span>
                         )}
                       </div>
@@ -1040,8 +1145,8 @@ export function WaiterDashboard({
                         </p>
                       )}
                       <p className="text-xs text-ivory-dim">
-                        Created {formatClock(req.createdAt)} ·{" "}
-                        {elapsedLabel(req.createdAt, nowMs)}
+                        {formatClock(req.createdAt)} ·{" "}
+                        {staffElapsedLabel(locale, req.createdAt, nowMs)}
                       </p>
                     </div>
 
@@ -1053,7 +1158,7 @@ export function WaiterDashboard({
                           onClick={() => void handleServiceRequest(req, "accept")}
                           className="btn-lux cursor-pointer px-4! py-2.5! disabled:opacity-50"
                         >
-                          Accept Request
+                          {tx(locale, "Accept Request", "მიღება")}
                         </button>
                       )}
                       <button
@@ -1065,7 +1170,7 @@ export function WaiterDashboard({
                         onClick={() => void handleServiceRequest(req, "resolve")}
                         className="cursor-pointer rounded-[6px] border border-emerald-400/50 bg-emerald-500/15 px-4 py-2.5 text-xs uppercase tracking-[0.16em] text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        Mark as Resolved
+                        {tx(locale, "Mark as Resolved", "დასრულება")}
                       </button>
                     </div>
                   </div>
@@ -1075,17 +1180,20 @@ export function WaiterDashboard({
           </section>
         )}
 
-        {/* --------------------------------- BILLING --------------------------------- */}
+        {/* BILLING */}
         {tab === "billing" && (
           <section className="mt-6 space-y-5">
             {billingTables.length === 0 ? (
               <div className="rounded-[6px] border border-champagne/15 bg-noir-2 p-10 text-center">
                 <p className="font-serif text-2xl font-light text-champagne-light">
-                  No unpaid table bills
+                  {tx(locale, "No unpaid table bills", "გადაუხდელი ანგარიშები არ არის")}
                 </p>
                 <p className="mt-2 text-sm text-ivory-dim">
-                  Physical Cash and Card payments recorded at the table appear
-                  here.
+                  {tx(
+                    locale,
+                    "Physical Cash and Card payments recorded at the table appear here.",
+                    "მაგიდაზე ნაღდი ან ბარათით გადახდები აქ ფიქსირდება."
+                  )}
                 </p>
               </div>
             ) : (
@@ -1099,11 +1207,15 @@ export function WaiterDashboard({
                     <div className="flex flex-col justify-between gap-4 border-b border-champagne/15 pb-4 sm:flex-row sm:items-center">
                       <div>
                         <h3 className="font-serif text-2xl text-champagne-light">
-                          Table {summary.table.code} · {summary.table.name}
+                          {tx(locale, "Table", "მაგიდა")} {summary.table.code} ·{" "}
+                          {summary.table.name}
                         </h3>
                         <p className="text-xs text-ivory-dim">
-                          {summary.unpaidOrderCount} unpaid order(s) · Subtotal{" "}
-                          {summary.unpaidSubtotalGel} ₾ · Service{" "}
+                          {summary.unpaidOrderCount}{" "}
+                          {tx(locale, "unpaid order(s)", "გადაუხდელი შეკვეთა")} ·{" "}
+                          {tx(locale, "Subtotal", "ჯამი")}{" "}
+                          {summary.unpaidSubtotalGel} ₾ ·{" "}
+                          {tx(locale, "Service", "მომსახ.")}{" "}
                           {summary.unpaidServiceChargeGel} ₾
                         </p>
                       </div>
@@ -1122,8 +1234,12 @@ export function WaiterDashboard({
                           }
                           className="rounded-[6px] border border-champagne/30 bg-noir px-3 py-2 text-xs uppercase tracking-wider text-ivory"
                         >
-                          <option value="cash">Cash</option>
-                          <option value="card">Card</option>
+                          <option value="cash">
+                            {tx(locale, "Cash", "ნაღდი")}
+                          </option>
+                          <option value="card">
+                            {tx(locale, "Card", "ბარათი")}
+                          </option>
                         </select>
                         <button
                           type="button"
@@ -1131,7 +1247,7 @@ export function WaiterDashboard({
                           onClick={() => void handleCloseTableTab(summary, method)}
                           className="btn-lux-solid cursor-pointer px-4! py-2.5! disabled:opacity-50"
                         >
-                          Close Table Tab
+                          {tx(locale, "Close Table Tab", "მაგიდის დახურვა")}
                         </button>
                       </div>
                     </div>
@@ -1147,13 +1263,14 @@ export function WaiterDashboard({
                               {order.orderNumber}
                             </span>{" "}
                             <span className="text-xs text-ivory-dim">
-                              ({order.status}) · {formatClock(order.createdAt)}
+                              ({staffOrderStatusLabel(locale, order.status)}) ·{" "}
+                              {formatClock(order.createdAt)}
                             </span>
                             <p className="text-xs text-ivory/75">
                               {order.items
                                 .map(
                                   (i) =>
-                                    `${formatQuantityLabel(i.quantity, i.pricingUnit, "pcs")} ${i.itemNameEn}`
+                                    `${formatQuantityLabel(i.quantity, i.pricingUnit, unit)} ${staffDishName(locale, i)}`
                                 )
                                 .join(", ")}
                             </p>
@@ -1168,7 +1285,7 @@ export function WaiterDashboard({
                               onClick={() => void handlePayOrder(order, "cash")}
                               className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:bg-champagne/15 disabled:opacity-50"
                             >
-                              Paid Cash
+                              {tx(locale, "Paid Cash", "ნაღდი")}
                             </button>
                             <button
                               type="button"
@@ -1176,7 +1293,7 @@ export function WaiterDashboard({
                               onClick={() => void handlePayOrder(order, "card")}
                               className="cursor-pointer rounded-[6px] border border-sky-400/40 px-3 py-1.5 text-[11px] uppercase tracking-wider text-sky-200 hover:bg-sky-500/15 disabled:opacity-50"
                             >
-                              Paid Card
+                              {tx(locale, "Paid Card", "ბარათი")}
                             </button>
                           </div>
                         </div>
@@ -1189,16 +1306,16 @@ export function WaiterDashboard({
           </section>
         )}
 
-        {/* ------------------------------ RESERVATIONS ------------------------------ */}
+        {/* RESERVATIONS */}
         {tab === "reservations" && (
           <section className="mt-6 space-y-6">
             <div>
               <h2 className="mb-3 text-xs uppercase tracking-[0.2em] text-champagne">
-                Today ({todayReservations.length})
+                {tx(locale, "Today", "დღეს")} ({todayReservations.length})
               </h2>
               {todayReservations.length === 0 ? (
                 <p className="rounded-[6px] border border-champagne/15 bg-noir-2 p-6 text-sm text-ivory-dim">
-                  No reservations for today.
+                  {tx(locale, "No reservations for today.", "დღეისთვის ჯავშნები არ არის.")}
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -1210,7 +1327,7 @@ export function WaiterDashboard({
             {upcomingReservations.length > 0 && (
               <div>
                 <h2 className="mb-3 text-xs uppercase tracking-[0.2em] text-champagne">
-                  Upcoming ({upcomingReservations.length})
+                  {tx(locale, "Upcoming", "მომავალი")} ({upcomingReservations.length})
                 </h2>
                 <div className="space-y-3">
                   {upcomingReservations.map(renderReservationCard)}
@@ -1220,14 +1337,17 @@ export function WaiterDashboard({
           </section>
         )}
 
-        {/* ------------------------------- MY ACTIVITY ------------------------------- */}
+        {/* MY ACTIVITY */}
         {tab === "activity" && (
           <section className="mt-6">
             {data.activity.length === 0 ? (
               <div className="rounded-[6px] border border-champagne/15 bg-noir-2 p-10 text-center">
                 <p className="text-sm text-ivory-dim">
-                  Your served orders, accepted/resolved requests, payments, and
-                  table updates will be logged here.
+                  {tx(
+                    locale,
+                    "Your served orders, accepted/resolved requests, payments, and table updates will be logged here.",
+                    "თქვენი მიტანილი შეკვეთები, გამოძახებები, გადახდები და ცვლილებები აქ აისახება."
+                  )}
                 </p>
               </div>
             ) : (
@@ -1240,11 +1360,11 @@ export function WaiterDashboard({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2 py-0.5 text-[10px] uppercase tracking-wider text-champagne-light">
-                          {ACTION_LABELS[item.actionType] ?? item.actionType}
+                          {staffActionTypeLabel(locale, item.actionType)}
                         </span>
                         {item.tableCode && (
                           <span className="text-xs text-ivory/85">
-                            Table {item.tableCode}
+                            {tx(locale, "Table", "მაგიდა")} {item.tableCode}
                           </span>
                         )}
                         {item.reference && (
@@ -1260,7 +1380,7 @@ export function WaiterDashboard({
                       )}
                     </div>
                     <span className="text-xs text-ivory-dim">
-                      {formatDateTime(item.createdAt)}
+                      {formatDateTime(item.createdAt, locale)}
                     </span>
                   </div>
                 ))}
@@ -1270,7 +1390,7 @@ export function WaiterDashboard({
         )}
       </main>
 
-      {/* --------------------------- TABLE DETAILS MODAL --------------------------- */}
+      {/* TABLE DETAILS MODAL */}
       {selectedTable && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-noir/80 p-4 backdrop-blur-sm"
@@ -1280,14 +1400,17 @@ export function WaiterDashboard({
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-champagne/15 pb-4">
               <div>
-                <p className="eyebrow">{TABLE_STATUS_META[selectedTable.status].label}</p>
+                <p className="eyebrow">
+                  {staffTableStatusLabel(locale, selectedTable.status)}
+                </p>
                 <h2 className="mt-1 font-serif text-3xl text-champagne-light">
-                  Table {selectedTable.table.code} · {selectedTable.table.name}
+                  {tx(locale, "Table", "მაგიდა")} {selectedTable.table.code} ·{" "}
+                  {selectedTable.table.name}
                 </h2>
                 <p className="text-xs text-ivory-dim">
-                  {selectedTable.table.seats} seats
+                  {selectedTable.table.seats} {tx(locale, "seats", "ადგილი")}
                   {selectedTable.guestLabel
-                    ? ` · Guest: ${selectedTable.guestLabel}`
+                    ? ` · ${tx(locale, "Guest", "სტუმარი")}: ${selectedTable.guestLabel}`
                     : ""}
                 </p>
               </div>
@@ -1296,18 +1419,22 @@ export function WaiterDashboard({
                 onClick={() => setSelectedTableId(null)}
                 className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/80 hover:border-ivory"
               >
-                Close
+                {tx(locale, "Close", "დახურვა")}
               </button>
             </div>
 
-            {/* Active & unpaid orders */}
             <div className="mt-5 space-y-3">
               <h3 className="text-xs uppercase tracking-[0.18em] text-champagne">
-                Active & Unpaid Orders ({selectedTable.unpaidOrders.length})
+                {tx(locale, "Active & Unpaid Orders", "აქტიური და გადაუხდელი შეკვეთები")} (
+                {selectedTable.unpaidOrders.length})
               </h3>
               {selectedTable.unpaidOrders.length === 0 ? (
                 <p className="text-sm text-ivory-dim">
-                  No unpaid orders at this table.
+                  {tx(
+                    locale,
+                    "No unpaid orders at this table.",
+                    "ამ მაგიდაზე გადაუხდელი შეკვეთები არ არის."
+                  )}
                 </p>
               ) : (
                 selectedTable.unpaidOrders.map((order) => (
@@ -1321,28 +1448,32 @@ export function WaiterDashboard({
                           {order.orderNumber}
                         </span>{" "}
                         <span className="text-xs text-ivory-dim">
-                          · {order.status} · {order.paymentStatus}
+                          · {staffOrderStatusLabel(locale, order.status)} ·{" "}
+                          {staffOrderStatusLabel(locale, order.paymentStatus)}
                         </span>
                       </div>
                       <span className="text-sm text-ivory">{order.totalGel} ₾</span>
                     </div>
                     <ul className="mt-2 space-y-1 text-xs text-ivory/85">
-                      {order.items.map((it) => (
-                        <li key={it.id} className="flex justify-between gap-2">
-                          <span>
-                            {formatQuantityLabel(it.quantity, it.pricingUnit, "pcs")}{" "}
-                            {it.itemNameEn}
-                            {it.variantLabelEn ? ` (${it.variantLabelEn})` : ""}
-                          </span>
-                          <span className="text-ivory-dim">
-                            {formatPrice(Number(it.unitPriceGel) * it.quantity)} ₾
-                          </span>
-                        </li>
-                      ))}
+                      {order.items.map((it) => {
+                        const vLabel = staffVariantName(locale, it);
+                        return (
+                          <li key={it.id} className="flex justify-between gap-2">
+                            <span>
+                              {formatQuantityLabel(it.quantity, it.pricingUnit, unit)}{" "}
+                              {staffDishName(locale, it)}
+                              {vLabel ? ` (${vLabel})` : ""}
+                            </span>
+                            <span className="text-ivory-dim">
+                              {formatPrice(Number(it.unitPriceGel) * it.quantity)} ₾
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                     {order.notes && (
                       <p className="mt-2 text-xs italic text-amber-200/90">
-                        Note: {order.notes}
+                        {tx(locale, "Note", "შენიშვნა")}: {order.notes}
                       </p>
                     )}
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -1353,7 +1484,7 @@ export function WaiterDashboard({
                           onClick={() => void handleServeOrder(order)}
                           className="btn-lux-solid cursor-pointer px-3! py-1.5! text-[11px]!"
                         >
-                          Mark Served
+                          {tx(locale, "Mark Served", "მიტანილია")}
                         </button>
                       )}
                       {order.paymentStatus === "UNPAID" && (
@@ -1363,14 +1494,14 @@ export function WaiterDashboard({
                             onClick={() => void handlePayOrder(order, "cash")}
                             className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light"
                           >
-                            Pay Cash
+                            {tx(locale, "Pay Cash", "ნაღდი")}
                           </button>
                           <button
                             type="button"
                             onClick={() => void handlePayOrder(order, "card")}
                             className="cursor-pointer rounded-[6px] border border-sky-400/40 px-3 py-1.5 text-[11px] uppercase tracking-wider text-sky-200"
                           >
-                            Pay Card
+                            {tx(locale, "Pay Card", "ბარათი")}
                           </button>
                         </>
                       )}
@@ -1382,15 +1513,15 @@ export function WaiterDashboard({
               {selectedTable.unpaidOrderCount > 0 && (
                 <div className="rounded-[6px] border border-champagne/25 bg-noir p-4 text-sm">
                   <div className="flex justify-between text-ivory-dim">
-                    <span>Subtotal</span>
+                    <span>{tx(locale, "Subtotal", "ჯამი")}</span>
                     <span>{selectedTable.unpaidSubtotalGel} ₾</span>
                   </div>
                   <div className="mt-1 flex justify-between text-ivory-dim">
-                    <span>Service Charge</span>
+                    <span>{tx(locale, "Service Charge", "მომსახურების პროცენტი")}</span>
                     <span>{selectedTable.unpaidServiceChargeGel} ₾</span>
                   </div>
                   <div className="mt-2 flex justify-between border-t border-champagne/15 pt-2 text-base text-champagne-light">
-                    <span>Total Unpaid</span>
+                    <span>{tx(locale, "Total Unpaid", "სულ გადასახდელი")}</span>
                     <span>{selectedTable.unpaidTotalGel} ₾</span>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -1401,7 +1532,7 @@ export function WaiterDashboard({
                       }
                       className="btn-lux-solid flex-1 cursor-pointer py-2.5! text-xs!"
                     >
-                      Close Tab (Cash)
+                      {tx(locale, "Close Tab (Cash)", "დახურვა (ნაღდი)")}
                     </button>
                     <button
                       type="button"
@@ -1410,23 +1541,26 @@ export function WaiterDashboard({
                       }
                       className="btn-lux flex-1 cursor-pointer py-2.5! text-xs!"
                     >
-                      Close Tab (Card)
+                      {tx(locale, "Close Tab (Card)", "დახურვა (ბარათი)")}
                     </button>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Internal table note */}
             <div className="mt-5 border-t border-champagne/15 pt-4">
               <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
-                Internal Table Note
+                {tx(locale, "Internal Table Note", "მაგიდის შიდა შენიშვნა")}
               </label>
               <textarea
                 rows={2}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
-                placeholder="e.g., Birthday dessert requested after mains…"
+                placeholder={tx(
+                  locale,
+                  "e.g., Birthday dessert requested after mains…",
+                  "მაგ., სადღესასწაულო დესერტი ძირითადის შემდეგ…"
+                )}
                 className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
               />
               <div className="mt-2 flex justify-end">
@@ -1437,8 +1571,8 @@ export function WaiterDashboard({
                   className="btn-lux cursor-pointer px-4! py-2! text-xs! disabled:opacity-50"
                 >
                   {busyKey === `note-${selectedTable.table.id}`
-                    ? "Saving…"
-                    : "Save Note"}
+                    ? tx(locale, "Saving…", "ინახება…")
+                    : tx(locale, "Save Note", "შენიშვნის შენახვა")}
                 </button>
               </div>
             </div>

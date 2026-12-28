@@ -39,6 +39,7 @@ export async function PATCH(
     item: {
       id: updated.id,
       nameEn: updated.nameEn,
+      nameKa: updated.nameKa,
       category: updated.category,
       station: updated.station,
       isAvailable: updated.isAvailable,

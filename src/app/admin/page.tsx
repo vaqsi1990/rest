@@ -51,8 +51,11 @@ async function AdminGate() {
     getSettings(),
   ]);
 
+  const now = new Date();
+
   return (
     <AdminDashboard
+      initialNowMs={now.getTime()}
       initialData={{
         menuItems,
         reservations,
