@@ -13,7 +13,6 @@ export type { StaffSession };
 
 export const ADMIN_COOKIE_NAME = "nr_admin_session";
 export const KITCHEN_COOKIE_NAME = "nr_kitchen_session";
-export const SERVING_COOKIE_NAME = "nr_serving_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
 export function getAdminPassword(): string {
@@ -22,10 +21,6 @@ export function getAdminPassword(): string {
 
 export function getKitchenPassword(): string {
   return process.env.KITCHEN_PASSWORD?.trim() || "1234";
-}
-
-export function getServingPassword(): string {
-  return process.env.SERVING_PASSWORD?.trim() || getAdminPassword();
 }
 
 export function hashToken(token: string): string {
@@ -44,13 +39,6 @@ export function verifyAdminPassword(input: string): boolean {
 
 export function verifyKitchenPassword(input: string): boolean {
   return safeEqualPassword(input, getKitchenPassword());
-}
-
-export function verifyServingPassword(input: string): boolean {
-  return (
-    safeEqualPassword(input, getServingPassword()) ||
-    safeEqualPassword(input, getAdminPassword())
-  );
 }
 
 async function createSessionCookie(
@@ -117,16 +105,6 @@ export async function clearKitchenSessionCookie(): Promise<void> {
   return clearSessionCookie(KITCHEN_COOKIE_NAME);
 }
 
-export async function createServingSessionCookie(
-  staffName = "Serving Staff"
-): Promise<void> {
-  return createSessionCookie(SERVING_COOKIE_NAME, "server", staffName);
-}
-
-export async function clearServingSessionCookie(): Promise<void> {
-  return clearSessionCookie(SERVING_COOKIE_NAME);
-}
-
 export async function getAdminSession(): Promise<StaffSession | null> {
   const session = await readSessionByCookie(ADMIN_COOKIE_NAME);
   return session?.role === "admin" ? session : null;
@@ -137,24 +115,8 @@ export async function getKitchenSession(): Promise<StaffSession | null> {
   return kitchen?.role === "kitchen" ? kitchen : null;
 }
 
-export async function getServingSession(): Promise<StaffSession | null> {
-  const serving = await readSessionByCookie(SERVING_COOKIE_NAME);
-  if (serving && (serving.role === "server" || serving.role === "admin")) {
-    return serving;
-  }
-  const admin = await readSessionByCookie(ADMIN_COOKIE_NAME);
-  if (admin && admin.role === "admin") {
-    return admin;
-  }
-  return null;
-}
-
 export async function getAnyStaffSession(): Promise<StaffSession | null> {
-  return (
-    (await getAdminSession()) ??
-    (await getKitchenSession()) ??
-    (await getServingSession())
-  );
+  return (await getAdminSession()) ?? (await getKitchenSession());
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
@@ -163,10 +125,6 @@ export async function isAdminAuthenticated(): Promise<boolean> {
 
 export async function isKitchenAuthenticated(): Promise<boolean> {
   return (await getKitchenSession()) !== null;
-}
-
-export async function isServingAuthenticated(): Promise<boolean> {
-  return (await getServingSession()) !== null;
 }
 
 export async function requireAdminApi(): Promise<NextResponse | null> {
@@ -179,14 +137,6 @@ export async function requireAdminApi(): Promise<NextResponse | null> {
 
 export async function requireKitchenApi(): Promise<NextResponse | null> {
   const ok = await isKitchenAuthenticated();
-  if (!ok) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-  return null;
-}
-
-export async function requireServingApi(): Promise<NextResponse | null> {
-  const ok = await isServingAuthenticated();
   if (!ok) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }

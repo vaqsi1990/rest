@@ -1,16 +1,49 @@
+import type { MenuItemVariant, PricingUnit } from "@/lib/menu-helpers";
 import type { NewMenuItem } from "./schema";
 
 export type MenuCategory = "starters" | "mains" | "desserts" | "drinks";
 
 export type SampleMenuItem = Omit<NewMenuItem, "id" | "createdAt"> & {
   category: MenuCategory;
+  pricingUnit: PricingUnit;
+  minQuantity: number;
+  maxQuantity: number;
+  quickCounts: number[];
+  variants: MenuItemVariant[];
 };
 
 export const sampleMenuItems: SampleMenuItem[] = [
   {
     slug: "adjarian-khachapuri",
     category: "mains",
-    priceGel: "24.00",
+    priceGel: "18.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 30,
+    quickCounts: [],
+    variants: [
+      {
+        key: "small",
+        labelEn: "Small",
+        labelKa: "პატარა",
+        labelRu: "Маленький",
+        priceGel: "18.00",
+      },
+      {
+        key: "medium",
+        labelEn: "Medium",
+        labelKa: "საშუალო",
+        labelRu: "Средний",
+        priceGel: "24.00",
+      },
+      {
+        key: "large",
+        labelEn: "Large",
+        labelKa: "დიდი",
+        labelRu: "Большой",
+        priceGel: "32.00",
+      },
+    ],
     isFeatured: true,
     isAvailable: true,
     nameKa: "აჭარული ხაჭაპური",
@@ -26,12 +59,32 @@ export const sampleMenuItems: SampleMenuItem[] = [
   {
     slug: "khinkali-kalakuri",
     category: "mains",
-    priceGel: "18.00",
+    priceGel: "2.00",
+    pricingUnit: "piece",
+    minQuantity: 5,
+    maxQuantity: 100,
+    quickCounts: [5, 10, 15, 20],
+    variants: [
+      {
+        key: "boiled",
+        labelEn: "Boiled",
+        labelKa: "მოხარშული",
+        labelRu: "Варёные",
+        priceGel: "2.00",
+      },
+      {
+        key: "fried",
+        labelEn: "Pan-Fried",
+        labelKa: "შემწვარი",
+        labelRu: "Жареные",
+        priceGel: "2.40",
+      },
+    ],
     isFeatured: true,
     isAvailable: true,
-    nameKa: "ქალაქური ხინკალი (10 ც.)",
-    nameRu: "Городские хинкали (10 шт.)",
-    nameEn: "Kalakuri Khinkali (10 pcs)",
+    nameKa: "ქალაქური ხინკალი",
+    nameRu: "Городские хинкали",
+    nameEn: "Kalakuri Khinkali",
     descriptionKa:
       "ხელით მოხვეული წვნიანი ხინკალი საქონლისა და ღორის ხორცით, ქინძითა და სანელებლებით.",
     descriptionRu:
@@ -40,9 +93,56 @@ export const sampleMenuItems: SampleMenuItem[] = [
       "Hand-pleated juicy dumplings with spiced beef and pork, fresh cilantro, and aromatic broth.",
   },
   {
+    slug: "khinkali-mokhevuri",
+    category: "mains",
+    priceGel: "2.00",
+    pricingUnit: "piece",
+    minQuantity: 5,
+    maxQuantity: 100,
+    quickCounts: [5, 10, 15, 20],
+    variants: [],
+    isFeatured: false,
+    isAvailable: true,
+    nameKa: "მთიულური ხინკალი",
+    nameRu: "Хинкали по-горски (Мтиулури)",
+    nameEn: "Mountain Khinkali (Mtiuluri)",
+    descriptionKa:
+      "ტრადიციული მთიულური ხინკალი საქონლისა და ღორის ხორცით, მწვანილის გარეშე, ძირათი და შავი პილპილით.",
+    descriptionRu:
+      "Традиционные горские хинкали с говядиной и свининой без зелени, с зирой и чёрным перцем.",
+    descriptionEn:
+      "Traditional highland dumplings with beef and pork, caraway, and cracked black pepper — no herbs.",
+  },
+  {
+    slug: "khinkali-cheese",
+    category: "mains",
+    priceGel: "1.80",
+    pricingUnit: "piece",
+    minQuantity: 5,
+    maxQuantity: 100,
+    quickCounts: [5, 10, 15, 20],
+    variants: [],
+    isFeatured: false,
+    isAvailable: true,
+    nameKa: "ყველის ხინკალი",
+    nameRu: "Хинкали с сыром",
+    nameEn: "Cheese Khinkali",
+    descriptionKa:
+      "ნაზ ცომში მოხვეული იმერული და სულგუნის ყველის დნობადი შიგთავსი.",
+    descriptionRu:
+      "Нежные хинкали с тягучей начинкой из имеретинского сыра и сулугуни.",
+    descriptionEn:
+      "Silky hand-pleated dumplings filled with melted Imeretian and Sulguni cheeses.",
+  },
+  {
     slug: "pkhali-trio",
     category: "starters",
     priceGel: "19.50",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 50,
+    quickCounts: [],
+    variants: [],
     isFeatured: true,
     isAvailable: true,
     nameKa: "ფხალის ასორტი",
@@ -59,6 +159,11 @@ export const sampleMenuItems: SampleMenuItem[] = [
     slug: "eggplant-walnut-rolls",
     category: "starters",
     priceGel: "17.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 50,
+    quickCounts: [],
+    variants: [],
     isFeatured: false,
     isAvailable: true,
     nameKa: "ბადრიჯანი ნიგვზით",
@@ -74,7 +179,27 @@ export const sampleMenuItems: SampleMenuItem[] = [
   {
     slug: "shkmeruli",
     category: "mains",
-    priceGel: "29.00",
+    priceGel: "22.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 30,
+    quickCounts: [],
+    variants: [
+      {
+        key: "half",
+        labelEn: "Half Chicken",
+        labelKa: "ნახევარი წიწილა",
+        labelRu: "Половина цыплёнка",
+        priceGel: "22.00",
+      },
+      {
+        key: "whole",
+        labelEn: "Whole Chicken",
+        labelKa: "მთლიანი წიწილა",
+        labelRu: "Целый цыплёнок",
+        priceGel: "36.00",
+      },
+    ],
     isFeatured: false,
     isAvailable: true,
     nameKa: "შქმერული",
@@ -91,6 +216,11 @@ export const sampleMenuItems: SampleMenuItem[] = [
     slug: "grilled-river-trout",
     category: "mains",
     priceGel: "28.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 50,
+    quickCounts: [],
+    variants: [],
     isFeatured: false,
     isAvailable: true,
     nameKa: "მაყალზე შემწვარი კალმახი",
@@ -107,6 +237,11 @@ export const sampleMenuItems: SampleMenuItem[] = [
     slug: "pelamushi",
     category: "desserts",
     priceGel: "12.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 50,
+    quickCounts: [],
+    variants: [],
     isFeatured: false,
     isAvailable: true,
     nameKa: "ფელამუში ნიგვზით",
@@ -123,11 +258,38 @@ export const sampleMenuItems: SampleMenuItem[] = [
     slug: "saperavi-qvevri",
     category: "drinks",
     priceGel: "16.00",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 30,
+    quickCounts: [],
+    variants: [
+      {
+        key: "glass",
+        labelEn: "Glass 150 ml",
+        labelKa: "ჭიქა (150 მლ)",
+        labelRu: "Бокал (150 мл)",
+        priceGel: "16.00",
+      },
+      {
+        key: "carafe",
+        labelEn: "Carafe 500 ml",
+        labelKa: "გრაფინი (500 მლ)",
+        labelRu: "Графин (500 мл)",
+        priceGel: "45.00",
+      },
+      {
+        key: "bottle",
+        labelEn: "Bottle 750 ml",
+        labelKa: "ბოთლი (750 მლ)",
+        labelRu: "Бутылка (750 мл)",
+        priceGel: "68.00",
+      },
+    ],
     isFeatured: true,
     isAvailable: true,
-    nameKa: "საფერავი ქვევრის (ჭიქა)",
-    nameRu: "Саперави из квеври (бокал)",
-    nameEn: "Qvevri Saperavi (Glass)",
+    nameKa: "საფერავი ქვევრის",
+    nameRu: "Саперави из квеври",
+    nameEn: "Qvevri Saperavi",
     descriptionKa:
       "კახური მშრალი წითელი ღვინო მაყვლის, ალუბლისა და მსუბუქი მუხის ტონებით.",
     descriptionRu:
@@ -139,6 +301,26 @@ export const sampleMenuItems: SampleMenuItem[] = [
     slug: "tarragon-lemonade",
     category: "drinks",
     priceGel: "8.50",
+    pricingUnit: "portion",
+    minQuantity: 1,
+    maxQuantity: 30,
+    quickCounts: [],
+    variants: [
+      {
+        key: "glass",
+        labelEn: "Glass 300 ml",
+        labelKa: "ჭიქა (300 მლ)",
+        labelRu: "Стакан (300 мл)",
+        priceGel: "8.50",
+      },
+      {
+        key: "pitcher",
+        labelEn: "Pitcher 1 L",
+        labelKa: "დოქი (1 ლ)",
+        labelRu: "Кувшин (1 л)",
+        priceGel: "22.00",
+      },
+    ],
     isFeatured: false,
     isAvailable: true,
     nameKa: "სახლის ტარხუნის ლიმონათი",

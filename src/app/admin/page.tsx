@@ -5,7 +5,6 @@ import { AdminLogin } from "@/components/admin/AdminLogin";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import {
   getSettings,
-  getStorageMode,
   listMenuItems,
   listReservations,
   listTableOrders,
@@ -44,7 +43,6 @@ async function AdminGate() {
   return (
     <AdminDashboard
       initialData={{
-        storage: getStorageMode(),
         menuItems,
         reservations,
         tables,

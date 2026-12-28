@@ -1,6 +1,7 @@
 import {
   boolean,
   integer,
+  jsonb,
   numeric,
   pgTable,
   serial,
@@ -8,6 +9,13 @@ import {
   timestamp,
   varchar,
 } from "drizzle-orm/pg-core";
+import {
+  PRICING_UNITS,
+  type MenuItemVariant,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
+
+export { PRICING_UNITS, type MenuItemVariant, type PricingUnit };
 
 export const MENU_CATEGORIES = [
   "starters",
@@ -44,6 +52,16 @@ export const menuItems = pgTable("menu_items", {
   slug: varchar("slug", { length: 120 }).notNull().unique(),
   category: varchar("category", { length: 50 }).notNull(),
   priceGel: numeric("price_gel", { precision: 10, scale: 2 }).notNull(),
+  pricingUnit: varchar("pricing_unit", { length: 16 })
+    .default("portion")
+    .notNull(),
+  minQuantity: integer("min_quantity").default(1).notNull(),
+  maxQuantity: integer("max_quantity").default(50).notNull(),
+  quickCounts: jsonb("quick_counts").$type<number[]>().default([]).notNull(),
+  variants: jsonb("variants")
+    .$type<MenuItemVariant[]>()
+    .default([])
+    .notNull(),
   isFeatured: boolean("is_featured").default(false).notNull(),
   isAvailable: boolean("is_available").default(true).notNull(),
   allowPreorder: boolean("allow_preorder").default(true).notNull(),
@@ -86,6 +104,13 @@ export const reservationItems = pgTable("reservation_items", {
   itemNameEn: text("item_name_en").notNull(),
   itemNameKa: text("item_name_ka").notNull(),
   itemNameRu: text("item_name_ru").notNull(),
+  variantKey: varchar("variant_key", { length: 64 }),
+  variantLabelEn: varchar("variant_label_en", { length: 80 }),
+  variantLabelKa: varchar("variant_label_ka", { length: 80 }),
+  variantLabelRu: varchar("variant_label_ru", { length: 80 }),
+  pricingUnit: varchar("pricing_unit", { length: 16 })
+    .default("portion")
+    .notNull(),
   unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
   quantity: integer("quantity").default(1).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -139,6 +164,13 @@ export const tableOrderItems = pgTable("table_order_items", {
   itemNameEn: text("item_name_en").notNull(),
   itemNameKa: text("item_name_ka").notNull(),
   itemNameRu: text("item_name_ru").notNull(),
+  variantKey: varchar("variant_key", { length: 64 }),
+  variantLabelEn: varchar("variant_label_en", { length: 80 }),
+  variantLabelKa: varchar("variant_label_ka", { length: 80 }),
+  variantLabelRu: varchar("variant_label_ru", { length: 80 }),
+  pricingUnit: varchar("pricing_unit", { length: 16 })
+    .default("portion")
+    .notNull(),
   unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
   quantity: integer("quantity").default(1).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),

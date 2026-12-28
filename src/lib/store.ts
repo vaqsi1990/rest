@@ -25,6 +25,13 @@ import {
   type TableOrderItem,
   type TableOrderStatusHistory,
 } from "@/db/schema";
+import {
+  normalizePricingUnit,
+  sanitizeStoredQuickCounts,
+  sanitizeStoredVariants,
+  type MenuItemVariant,
+  type PricingUnit,
+} from "./menu-helpers";
 import { emitOrderEvent } from "./order-events";
 import {
   canRolePerformTransition,
@@ -45,6 +52,11 @@ export type MenuItemRecord = {
   slug: string;
   category: MenuCategory | string;
   priceGel: string;
+  pricingUnit: PricingUnit;
+  minQuantity: number;
+  maxQuantity: number;
+  quickCounts: number[];
+  variants: MenuItemVariant[];
   isFeatured: boolean;
   isAvailable: boolean;
   allowPreorder: boolean;
@@ -67,6 +79,11 @@ export type ReservationItemRecord = {
   itemNameEn: string;
   itemNameKa: string;
   itemNameRu: string;
+  variantKey: string | null;
+  variantLabelEn: string | null;
+  variantLabelKa: string | null;
+  variantLabelRu: string | null;
+  pricingUnit: PricingUnit;
   unitPriceGel: string;
   quantity: number;
 };
@@ -77,6 +94,11 @@ export type ReservationItemInput = {
   itemNameEn: string;
   itemNameKa: string;
   itemNameRu: string;
+  variantKey: string | null;
+  variantLabelEn: string | null;
+  variantLabelKa: string | null;
+  variantLabelRu: string | null;
+  pricingUnit: PricingUnit;
   unitPriceGel: string;
   quantity: number;
 };
@@ -125,6 +147,11 @@ export type TableOrderItemRecord = {
   itemNameEn: string;
   itemNameKa: string;
   itemNameRu: string;
+  variantKey: string | null;
+  variantLabelEn: string | null;
+  variantLabelKa: string | null;
+  variantLabelRu: string | null;
+  pricingUnit: PricingUnit;
   unitPriceGel: string;
   quantity: number;
 };
@@ -135,6 +162,11 @@ export type TableOrderItemInput = {
   itemNameEn: string;
   itemNameKa: string;
   itemNameRu: string;
+  variantKey: string | null;
+  variantLabelEn: string | null;
+  variantLabelKa: string | null;
+  variantLabelRu: string | null;
+  pricingUnit: PricingUnit;
   unitPriceGel: string;
   quantity: number;
 };
@@ -205,6 +237,11 @@ export type MenuItemInput = {
   slug: string;
   category: MenuCategory;
   priceGel: string;
+  pricingUnit: PricingUnit;
+  minQuantity: number;
+  maxQuantity: number;
+  quickCounts: number[];
+  variants: MenuItemVariant[];
   isFeatured: boolean;
   isAvailable: boolean;
   allowPreorder: boolean;
@@ -354,6 +391,11 @@ function createInitialLocalStore(): LocalStoreData {
     slug: item.slug,
     category: item.category,
     priceGel: Number(item.priceGel).toFixed(2),
+    pricingUnit: normalizePricingUnit(item.pricingUnit),
+    minQuantity: item.minQuantity ?? 1,
+    maxQuantity: item.maxQuantity ?? 50,
+    quickCounts: sanitizeStoredQuickCounts(item.quickCounts),
+    variants: sanitizeStoredVariants(item.variants),
     isFeatured: item.isFeatured ?? false,
     isAvailable: item.isAvailable ?? true,
     allowPreorder: true,
@@ -437,19 +479,48 @@ async function readLocalStore(): Promise<LocalStoreData> {
       menuItems: Array.isArray(parsed.menuItems)
         ? parsed.menuItems.map((item) => ({
             ...item,
+            pricingUnit: normalizePricingUnit(item.pricingUnit),
+            minQuantity:
+              typeof item.minQuantity === "number" && item.minQuantity >= 1
+                ? Math.floor(item.minQuantity)
+                : 1,
+            maxQuantity:
+              typeof item.maxQuantity === "number" && item.maxQuantity >= 1
+                ? Math.floor(item.maxQuantity)
+                : 50,
+            quickCounts: sanitizeStoredQuickCounts(item.quickCounts),
+            variants: sanitizeStoredVariants(item.variants),
             allowPreorder: item.allowPreorder ?? true,
           }))
         : initial.menuItems,
       reservations: Array.isArray(parsed.reservations)
         ? parsed.reservations.map((r) => {
-            const items = Array.isArray(r.items) ? r.items : [];
+            const items = Array.isArray(r.items)
+              ? r.items.map((it) => ({
+                  ...it,
+                  variantKey: it.variantKey ?? null,
+                  variantLabelEn: it.variantLabelEn ?? null,
+                  variantLabelKa: it.variantLabelKa ?? null,
+                  variantLabelRu: it.variantLabelRu ?? null,
+                  pricingUnit: normalizePricingUnit(it.pricingUnit),
+                }))
+              : [];
             return { ...r, items, totalGel: computeItemsTotal(items) };
           })
         : [],
       tables: Array.isArray(parsed.tables) ? parsed.tables : initial.tables,
       tableOrders: Array.isArray(parsed.tableOrders)
         ? parsed.tableOrders.map((o) => {
-            const items = Array.isArray(o.items) ? o.items : [];
+            const items = Array.isArray(o.items)
+              ? o.items.map((it) => ({
+                  ...it,
+                  variantKey: it.variantKey ?? null,
+                  variantLabelEn: it.variantLabelEn ?? null,
+                  variantLabelKa: it.variantLabelKa ?? null,
+                  variantLabelRu: it.variantLabelRu ?? null,
+                  pricingUnit: normalizePricingUnit(it.pricingUnit),
+                }))
+              : [];
             const history = Array.isArray(o.history) ? o.history : [];
             return {
               ...o,
@@ -497,6 +568,11 @@ function serializeMenuItem(row: MenuItem): MenuItemRecord {
     slug: row.slug,
     category: row.category,
     priceGel: String(row.priceGel),
+    pricingUnit: normalizePricingUnit(row.pricingUnit),
+    minQuantity: Math.max(1, row.minQuantity ?? 1),
+    maxQuantity: Math.max(1, row.maxQuantity ?? 50),
+    quickCounts: sanitizeStoredQuickCounts(row.quickCounts),
+    variants: sanitizeStoredVariants(row.variants),
     isFeatured: row.isFeatured,
     isAvailable: row.isAvailable,
     allowPreorder: row.allowPreorder,
@@ -521,6 +597,11 @@ function serializeReservationItem(row: ReservationItem): ReservationItemRecord {
     itemNameEn: row.itemNameEn,
     itemNameKa: row.itemNameKa,
     itemNameRu: row.itemNameRu,
+    variantKey: row.variantKey ?? null,
+    variantLabelEn: row.variantLabelEn ?? null,
+    variantLabelKa: row.variantLabelKa ?? null,
+    variantLabelRu: row.variantLabelRu ?? null,
+    pricingUnit: normalizePricingUnit(row.pricingUnit),
     unitPriceGel: String(row.unitPriceGel),
     quantity: row.quantity,
   };
@@ -571,6 +652,11 @@ function serializeTableOrderItem(row: TableOrderItem): TableOrderItemRecord {
     itemNameEn: row.itemNameEn,
     itemNameKa: row.itemNameKa,
     itemNameRu: row.itemNameRu,
+    variantKey: row.variantKey ?? null,
+    variantLabelEn: row.variantLabelEn ?? null,
+    variantLabelKa: row.variantLabelKa ?? null,
+    variantLabelRu: row.variantLabelRu ?? null,
+    pricingUnit: normalizePricingUnit(row.pricingUnit),
     unitPriceGel: String(row.unitPriceGel),
     quantity: row.quantity,
   };

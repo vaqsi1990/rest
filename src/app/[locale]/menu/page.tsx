@@ -11,11 +11,13 @@ import { Navbar } from "@/components/Navbar";
 import { Reveal } from "@/components/Reveal";
 import { routing, type AppLocale } from "@/i18n/routing";
 import {
+  formatMenuItemPriceRange,
   formatPrice,
   GROUP_ORDER,
   loadMenuItems,
   normalizeCategory,
   pickLocalizedText,
+  pickVariantLabel,
   type LocalizedMenuItem,
   type MenuGroupKey,
 } from "@/lib/menu";
@@ -55,10 +57,9 @@ export default async function MenuPage({
   setRequestLocale(locale);
   const appLocale = locale as AppLocale;
 
-  const [tMenu, tCat, tDb, { items, dbStatus }] = await Promise.all([
+  const [tMenu, tCat, { items }] = await Promise.all([
     getTranslations("Menu"),
     getTranslations("Categories"),
-    getTranslations("DbStatus"),
     loadMenuItems(),
   ]);
 
@@ -161,6 +162,12 @@ export default async function MenuPage({
                           item.descriptionEn
                         );
 
+                        const priceDisplay = formatMenuItemPriceRange(
+                          item,
+                          tMenu("currency"),
+                          tMenu("perPieceUnit")
+                        );
+
                         return (
                           <article key={item.slug}>
                             <div className="flex items-center gap-4">
@@ -172,40 +179,45 @@ export default async function MenuPage({
                                 aria-hidden="true"
                               />
                               <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
-                                {formatPrice(item.priceGel)}{" "}
-                                {tMenu("currency")}
+                                {priceDisplay}
                               </span>
                             </div>
 
                             <p className="mt-2.5 text-[15px] font-light leading-relaxed text-ivory/90 sm:text-base">
                               {description}
                             </p>
+
+                            {(item.variants.length > 0 ||
+                              item.pricingUnit === "piece") && (
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                {item.variants.map((v) => (
+                                  <span
+                                    key={v.key}
+                                    className="rounded-[4px] border border-champagne/25 bg-noir-2 px-2.5 py-0.5 text-[11px] tracking-wider text-ivory/80"
+                                  >
+                                    {pickVariantLabel(appLocale, v)} ·{" "}
+                                    <span className="text-champagne-light">
+                                      {formatPrice(v.priceGel)}{" "}
+                                      {tMenu("currency")}
+                                    </span>
+                                  </span>
+                                ))}
+                                {item.pricingUnit === "piece" && (
+                                  <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                                    {tMenu("minPieces", {
+                                      count: item.minQuantity,
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </article>
                         );
                       })}
-                    </div>
-                  </Reveal>
-
-                  {isLast && (
-                    <div className="mt-20 flex justify-center">
-                      <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-ivory/50">
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            dbStatus === "connected"
-                              ? "bg-emerald-400/70"
-                              : "bg-champagne/70"
-                          }`}
-                        />
-                        <span>
-                          {dbStatus === "connected"
-                            ? tDb("connected")
-                            : tDb("fallback")}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
+                  </div>
+                </Reveal>
+              </div>
+            </section>
 
               {!isLast && (
                 <div

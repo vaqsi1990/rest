@@ -3,8 +3,16 @@ import { NextResponse } from "next/server";
 import { MENU_CATEGORIES, type MenuCategory } from "@/db/schema";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
+  getMinVariantPrice,
+  normalizeQuickCountsInput,
+  normalizeVariantsInput,
+  PRICING_UNITS,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
+import {
   deleteMenuItem,
   DuplicateSlugError,
+  listMenuItems,
   updateMenuItem,
   type MenuItemInput,
 } from "@/lib/store";
@@ -61,7 +69,87 @@ export async function PATCH(
     patch.category = body.category as MenuCategory;
   }
 
-  if (body.priceGel !== undefined) {
+  if (body.pricingUnit !== undefined) {
+    if (
+      typeof body.pricingUnit !== "string" ||
+      !(PRICING_UNITS as readonly string[]).includes(body.pricingUnit)
+    ) {
+      return NextResponse.json(
+        { error: "invalid_pricing_unit" },
+        { status: 400 }
+      );
+    }
+    patch.pricingUnit = body.pricingUnit as PricingUnit;
+  }
+
+  if (body.variants !== undefined) {
+    const variants = normalizeVariantsInput(body.variants);
+    if (variants === null) {
+      return NextResponse.json({ error: "invalid_variants" }, { status: 400 });
+    }
+    patch.variants = variants;
+  }
+
+  const needsBoundsCheck =
+    body.minQuantity !== undefined ||
+    body.maxQuantity !== undefined ||
+    body.quickCounts !== undefined;
+
+  if (needsBoundsCheck) {
+    const { items } = await listMenuItems();
+    const existing = items.find((m) => m.id === id);
+    if (!existing) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+
+    const nextMin =
+      body.minQuantity !== undefined
+        ? Number(body.minQuantity)
+        : existing.minQuantity;
+    const nextMax =
+      body.maxQuantity !== undefined
+        ? Number(body.maxQuantity)
+        : existing.maxQuantity;
+
+    if (
+      !Number.isInteger(nextMin) ||
+      nextMin < 1 ||
+      nextMin > 100 ||
+      !Number.isInteger(nextMax) ||
+      nextMax < nextMin ||
+      nextMax > 500
+    ) {
+      return NextResponse.json(
+        { error: "invalid_quantity_bounds" },
+        { status: 400 }
+      );
+    }
+
+    if (body.minQuantity !== undefined) patch.minQuantity = nextMin;
+    if (body.maxQuantity !== undefined) patch.maxQuantity = nextMax;
+
+    if (body.quickCounts !== undefined) {
+      patch.quickCounts = normalizeQuickCountsInput(
+        body.quickCounts,
+        nextMin,
+        nextMax
+      );
+    } else {
+      patch.quickCounts = normalizeQuickCountsInput(
+        existing.quickCounts,
+        nextMin,
+        nextMax
+      );
+    }
+  }
+
+  if (patch.variants && patch.variants.length > 0) {
+    const fallback =
+      body.priceGel !== undefined && body.priceGel !== ""
+        ? String(body.priceGel)
+        : "0";
+    patch.priceGel = getMinVariantPrice(patch.variants, fallback);
+  } else if (body.priceGel !== undefined) {
     const priceNum = Number(body.priceGel);
     if (!Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 99999) {
       return NextResponse.json({ error: "invalid_price" }, { status: 400 });

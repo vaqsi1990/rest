@@ -3,7 +3,15 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { AppLocale } from "@/i18n/routing";
-import { formatPrice, pickLocalizedText } from "@/lib/menu-helpers";
+import {
+  cartLineKey,
+  formatPrice,
+  formatQuantityLabel,
+  pickLocalizedText,
+  pickVariantLabel,
+  type MenuItemVariant,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
 
 type StatusState =
   | { type: "idle" }
@@ -15,12 +23,23 @@ type PreorderMenuItem = {
   slug: string;
   category: string;
   priceGel: string;
+  pricingUnit: PricingUnit;
+  minQuantity: number;
+  maxQuantity: number;
+  quickCounts: number[];
+  variants: MenuItemVariant[];
   nameKa: string;
   nameRu: string;
   nameEn: string;
   descriptionKa: string;
   descriptionRu: string;
   descriptionEn: string;
+};
+
+type SelectedEntry = {
+  menuItemId: number;
+  variantKey: string | null;
+  quantity: number;
 };
 
 const QUICK_PARTY_SIZES = ["2", "4", "6", "8"] as const;
@@ -46,7 +65,12 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
   const [menuItems, setMenuItems] = useState<PreorderMenuItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [menuFilter, setMenuFilter] = useState<MenuFilter>("all");
-  const [selectedQty, setSelectedQty] = useState<Record<number, number>>({});
+  const [selectedVariantByItem, setSelectedVariantByItem] = useState<
+    Record<number, string>
+  >({});
+  const [selectedLines, setSelectedLines] = useState<
+    Record<string, SelectedEntry>
+  >({});
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -82,6 +106,11 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
     };
   }, [onClose]);
 
+  const menuById = useMemo(
+    () => new Map(menuItems.map((m) => [m.id, m])),
+    [menuItems]
+  );
+
   const filteredMenuItems = useMemo(() => {
     if (menuFilter === "all") return menuItems;
     return menuItems.filter((item) => item.category === menuFilter);
@@ -90,26 +119,66 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
   const selectedSummary = useMemo(() => {
     let count = 0;
     let total = 0;
-    for (const item of menuItems) {
-      const qty = selectedQty[item.id] ?? 0;
-      if (qty > 0) {
-        count += qty;
-        total += Number(item.priceGel) * qty;
-      }
+    for (const entry of Object.values(selectedLines)) {
+      const item = menuById.get(entry.menuItemId);
+      if (!item || entry.quantity <= 0) continue;
+      const variant = entry.variantKey
+        ? item.variants.find((v) => v.key === entry.variantKey)
+        : null;
+      const unitPrice = variant
+        ? Number(variant.priceGel)
+        : Number(item.priceGel);
+      count += 1;
+      total += unitPrice * entry.quantity;
     }
     return { count, total: total.toFixed(2) };
-  }, [menuItems, selectedQty]);
+  }, [menuById, selectedLines]);
 
-  function adjustQty(id: number, delta: number) {
-    setSelectedQty((prev) => {
-      const next = Math.max(0, Math.min(20, (prev[id] ?? 0) + delta));
-      if (next === 0) {
+  function getActiveVariant(item: PreorderMenuItem): MenuItemVariant | null {
+    if (!item.variants || item.variants.length === 0) return null;
+    const chosenKey = selectedVariantByItem[item.id];
+    return item.variants.find((v) => v.key === chosenKey) ?? item.variants[0];
+  }
+
+  function setLineQty(
+    item: PreorderMenuItem,
+    variantKey: string | null,
+    targetQty: number
+  ) {
+    const key = cartLineKey(item.id, variantKey);
+    const minQ = item.minQuantity || 1;
+    const maxQ = item.maxQuantity || 50;
+    setSelectedLines((prev) => {
+      if (targetQty <= 0) {
+        if (!(key in prev)) return prev;
         const copy = { ...prev };
-        delete copy[id];
+        delete copy[key];
         return copy;
       }
-      return { ...prev, [id]: next };
+      return {
+        ...prev,
+        [key]: {
+          menuItemId: item.id,
+          variantKey,
+          quantity: Math.max(minQ, Math.min(maxQ, Math.floor(targetQty))),
+        },
+      };
     });
+  }
+
+  function adjustQty(
+    item: PreorderMenuItem,
+    variantKey: string | null,
+    delta: number
+  ) {
+    const key = cartLineKey(item.id, variantKey);
+    const current = selectedLines[key]?.quantity ?? 0;
+    const minQ = item.minQuantity || 1;
+    if (delta > 0) {
+      setLineQty(item, variantKey, current === 0 ? minQ : current + delta);
+    } else {
+      setLineQty(item, variantKey, current <= minQ ? 0 : current + delta);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -117,9 +186,13 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
     setStatus({ type: "idle" });
     setIsSubmitting(true);
 
-    const itemsPayload = Object.entries(selectedQty)
-      .filter(([, q]) => q > 0)
-      .map(([id, quantity]) => ({ menuItemId: Number(id), quantity }));
+    const itemsPayload = Object.values(selectedLines)
+      .filter((entry) => entry.quantity > 0)
+      .map((entry) => ({
+        menuItemId: entry.menuItemId,
+        variantKey: entry.variantKey,
+        quantity: entry.quantity,
+      }));
 
     try {
       const response = await fetch("/api/reservations", {
@@ -176,7 +249,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
       setGuests("2");
       setReservationDate("");
       setNotes("");
-      setSelectedQty({});
+      setSelectedLines({});
     } catch {
       setStatus({ type: "error", message: t("errorGeneric") });
     } finally {
@@ -385,7 +458,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                 ))}
               </div>
 
-              <div className="mt-3 max-h-56 divide-y divide-champagne/10 overflow-y-auto rounded-[6px] border border-champagne/20 bg-noir/70">
+              <div className="mt-3 max-h-72 divide-y divide-champagne/10 overflow-y-auto rounded-[6px] border border-champagne/20 bg-noir/70">
                 {loadingMenu ? (
                   <p className="px-4 py-6 text-center text-sm text-ivory-dim">
                     {t("preorderLoading")}
@@ -396,7 +469,15 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                   </p>
                 ) : (
                   filteredMenuItems.map((item) => {
-                    const qty = selectedQty[item.id] ?? 0;
+                    const activeVariant = getActiveVariant(item);
+                    const lineKey = cartLineKey(
+                      item.id,
+                      activeVariant?.key ?? null
+                    );
+                    const qty = selectedLines[lineKey]?.quantity ?? 0;
+                    const unitPriceGel = activeVariant
+                      ? activeVariant.priceGel
+                      : item.priceGel;
                     const name = pickLocalizedText(
                       locale,
                       item.nameKa,
@@ -405,41 +486,151 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                     );
 
                     return (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between gap-3 px-4 py-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-serif text-lg text-ivory">
-                            {name}
-                          </p>
-                          <p className="text-xs tracking-wider text-champagne-light">
-                            {formatPrice(item.priceGel)} {tMenu("currency")}
-                          </p>
+                      <div key={item.id} className="space-y-2.5 px-4 py-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate font-serif text-lg text-ivory">
+                              {name}
+                            </p>
+                            <p className="text-xs tracking-wider text-champagne-light">
+                              {formatPrice(unitPriceGel)} {tMenu("currency")}
+                              {item.pricingUnit === "piece"
+                                ? ` / ${t("pieceShort")} · ${t("minPieces", { count: item.minQuantity })}`
+                                : ""}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  adjustQty(
+                                    item,
+                                    activeVariant?.key ?? null,
+                                    1
+                                  )
+                                }
+                                className="cursor-pointer rounded-[6px] border border-champagne/35 px-3 py-1.5 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
+                              >
+                                {item.pricingUnit === "piece" &&
+                                item.minQuantity > 1
+                                  ? t("addPieces", { count: item.minQuantity })
+                                  : `+ ${t("add")}`}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    adjustQty(
+                                      item,
+                                      activeVariant?.key ?? null,
+                                      -1
+                                    )
+                                  }
+                                  aria-label={`Remove ${name}`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne"
+                                >
+                                  −
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={item.maxQuantity}
+                                  aria-label={`Quantity for ${name}`}
+                                  value={qty}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    setLineQty(
+                                      item,
+                                      activeVariant?.key ?? null,
+                                      Number.isFinite(v) ? v : 0
+                                    );
+                                  }}
+                                  className="h-8 w-12 rounded-[6px] border border-champagne/30 bg-noir-2 text-center text-sm font-medium text-champagne-light outline-none focus:border-champagne"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    adjustQty(
+                                      item,
+                                      activeVariant?.key ?? null,
+                                      1
+                                    )
+                                  }
+                                  aria-label={`Add ${name}`}
+                                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne hover:bg-champagne hover:text-noir"
+                                >
+                                  +
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => adjustQty(item.id, -1)}
-                            disabled={qty === 0}
-                            aria-label={`Remove ${name}`}
-                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne disabled:cursor-not-allowed disabled:opacity-30"
-                          >
-                            −
-                          </button>
-                          <span className="w-6 text-center text-sm font-medium text-champagne-light">
-                            {qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => adjustQty(item.id, 1)}
-                            aria-label={`Add ${name}`}
-                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne hover:bg-champagne hover:text-noir"
-                          >
-                            +
-                          </button>
-                        </div>
+                        {(item.variants?.length > 0 ||
+                          item.quickCounts?.length > 0) && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {item.variants?.map((v) => {
+                              const isSelected = activeVariant?.key === v.key;
+                              const vQty =
+                                selectedLines[cartLineKey(item.id, v.key)]
+                                  ?.quantity ?? 0;
+                              return (
+                                <button
+                                  key={v.key}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedVariantByItem((prev) => ({
+                                      ...prev,
+                                      [item.id]: v.key,
+                                    }))
+                                  }
+                                  className={`cursor-pointer rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+                                    isSelected
+                                      ? "border-champagne bg-champagne/20 text-champagne-light"
+                                      : "border-champagne/20 text-ivory/70 hover:border-champagne/50"
+                                  }`}
+                                >
+                                  {pickVariantLabel(locale, v)}{" "}
+                                  <span className="text-ivory/55">
+                                    {formatPrice(v.priceGel)}
+                                  </span>
+                                  {vQty > 0 && (
+                                    <span className="ml-1 rounded-[3px] bg-champagne px-1 text-[10px] font-medium text-noir">
+                                      {vQty}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {item.quickCounts?.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() =>
+                                  setLineQty(
+                                    item,
+                                    activeVariant?.key ?? null,
+                                    c
+                                  )
+                                }
+                                className={`cursor-pointer rounded-[4px] border px-2 py-1 text-[11px] transition-colors ${
+                                  qty === c
+                                    ? "border-champagne bg-champagne text-noir font-medium"
+                                    : "border-champagne/25 text-champagne-light/85 hover:border-champagne"
+                                }`}
+                              >
+                                {formatQuantityLabel(
+                                  c,
+                                  item.pricingUnit,
+                                  t("pieceShort")
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -456,7 +647,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedQty({})}
+                    onClick={() => setSelectedLines({})}
                     className="cursor-pointer text-xs uppercase tracking-[0.16em] text-ivory-dim underline-offset-4 hover:text-champagne-light hover:underline"
                   >
                     {t("preorderClear")}

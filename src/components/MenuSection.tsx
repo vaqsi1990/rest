@@ -5,8 +5,10 @@ import { useMemo } from "react";
 import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
 import {
+  formatMenuItemPriceRange,
   formatPrice,
   pickLocalizedText,
+  pickVariantLabel,
   type LocalizedMenuItem,
 } from "@/lib/menu-helpers";
 import { FlankedTitle } from "./FlankedTitle";
@@ -64,6 +66,11 @@ export function MenuSection({ items }: { items: LocalizedMenuItem[] }) {
                   item.descriptionRu,
                   item.descriptionEn
                 );
+                const priceDisplay = formatMenuItemPriceRange(
+                  item,
+                  tMenu("currency"),
+                  tMenu("perPieceUnit")
+                );
 
                 return (
                   <article key={item.slug}>
@@ -76,13 +83,35 @@ export function MenuSection({ items }: { items: LocalizedMenuItem[] }) {
                         aria-hidden="true"
                       />
                       <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
-                        {formatPrice(item.priceGel)} {tMenu("currency")}
+                        {priceDisplay}
                       </span>
                     </div>
 
                     <p className="mt-2.5 text-[15px] font-light leading-relaxed text-ivory/90 sm:text-base">
                       {description}
                     </p>
+
+                    {(item.variants.length > 0 ||
+                      item.pricingUnit === "piece") && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {item.variants.map((v) => (
+                          <span
+                            key={v.key}
+                            className="rounded-[4px] border border-champagne/25 bg-noir-2 px-2.5 py-0.5 text-[11px] tracking-wider text-ivory/80"
+                          >
+                            {pickVariantLabel(locale, v)} ·{" "}
+                            <span className="text-champagne-light">
+                              {formatPrice(v.priceGel)} {tMenu("currency")}
+                            </span>
+                          </span>
+                        ))}
+                        {item.pricingUnit === "piece" && (
+                          <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                            {tMenu("minPieces", { count: item.minQuantity })}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </article>
                 );
               })}

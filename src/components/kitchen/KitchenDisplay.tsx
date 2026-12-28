@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatQuantityLabel } from "@/lib/menu-helpers";
 import { getOrderDelayInfo } from "@/lib/order-workflow";
-import type { StaffSession, StorageMode, TableOrderRecord } from "@/lib/store";
+import type { StaffSession, TableOrderRecord } from "@/lib/store";
 
 function playChime() {
   try {
@@ -47,12 +47,10 @@ function elapsedLabel(createdAt: string, nowMs: number): string {
 export function KitchenDisplay({
   initialOrders,
   staff,
-  storage,
   restaurantName,
 }: {
   initialOrders: TableOrderRecord[];
   staff: StaffSession;
-  storage: StorageMode;
   restaurantName: string;
 }) {
   const router = useRouter();
@@ -233,11 +231,16 @@ export function KitchenDisplay({
 
         <ul className="mt-4 space-y-2">
           {order.items.map((item) => (
-            <li key={item.id} className="flex items-baseline gap-2 text-base">
-              <span className="inline-block min-w-[1.8rem] rounded-[4px] bg-champagne/20 px-1.5 py-0.5 text-center text-sm text-champagne-light">
-                {item.quantity}×
+            <li key={item.id} className="flex flex-wrap items-baseline gap-2 text-base">
+              <span className="inline-block min-w-[2.2rem] rounded-[4px] bg-champagne/20 px-1.5 py-0.5 text-center text-sm text-champagne-light">
+                {formatQuantityLabel(item.quantity, item.pricingUnit, "pcs")}
               </span>
               <span className="font-medium text-ivory">{item.itemNameEn}</span>
+              {item.variantLabelEn && (
+                <span className="rounded-[4px] border border-champagne/45 bg-champagne/15 px-2 py-0.5 text-xs uppercase tracking-wider text-champagne-light">
+                  {item.variantLabelEn}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -283,8 +286,18 @@ export function KitchenDisplay({
             </button>
           )}
           {order.status === "READY" && (
-            <div className="w-full rounded-[6px] border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-2.5 text-center text-xs uppercase tracking-[0.14em] text-emerald-200">
-              Ready at {formatClock(order.readyAt)} · Waiting for Server
+            <div className="flex w-full flex-col gap-2">
+              <p className="text-center text-xs uppercase tracking-[0.14em] text-emerald-200/90">
+                Ready at {formatClock(order.readyAt)}
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => transitionOrder(order, "SERVED")}
+                className="w-full cursor-pointer rounded-[6px] border border-champagne bg-champagne px-4 py-2.5 text-xs font-medium uppercase tracking-[0.14em] text-noir transition-colors hover:bg-champagne-light disabled:opacity-50"
+              >
+                Mark as Served
+              </button>
             </div>
           )}
           {(order.status === "NEW" ||
@@ -315,8 +328,7 @@ export function KitchenDisplay({
                 {restaurantName}
               </p>
               <p className="text-[11px] uppercase tracking-[0.24em] text-champagne">
-                Kitchen Display · {staff.staffName} ({staff.role}) ·{" "}
-                {storage === "neon" ? "Live Neon DB" : "Local Store"}
+                Kitchen Display · {staff.staffName} ({staff.role})
               </p>
             </div>
           </div>
@@ -370,14 +382,6 @@ export function KitchenDisplay({
             >
               Refresh
             </button>
-
-            <Link
-              href="/serving"
-              prefetch={false}
-              className="rounded-[6px] border border-champagne/25 px-3 py-2 text-xs uppercase tracking-wider text-ivory/80 hover:border-champagne"
-            >
-              Serving ↗
-            </Link>
 
             <button
               type="button"
@@ -512,8 +516,20 @@ export function KitchenDisplay({
                     </div>
                     <ul className="mt-3 space-y-1 text-sm text-ivory/80">
                       {order.items.map((it) => (
-                        <li key={it.id}>
-                          {it.quantity}× {it.itemNameEn}
+                        <li key={it.id} className="flex flex-wrap items-center gap-2">
+                          <span>
+                            {formatQuantityLabel(
+                              it.quantity,
+                              it.pricingUnit,
+                              "pcs"
+                            )}{" "}
+                            {it.itemNameEn}
+                          </span>
+                          {it.variantLabelEn && (
+                            <span className="rounded-[4px] border border-champagne/35 bg-champagne/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-champagne-light">
+                              {it.variantLabelEn}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>

@@ -30,18 +30,38 @@ async function seed() {
     `Seeding ${sampleMenuItems.length} menu items into Neon PostgreSQL...`
   );
 
-  const insertedMenu = await db
-    .insert(menuItems)
-    .values(
-      sampleMenuItems.map((item, index) => ({
+  let upsertedCount = 0;
+  for (let index = 0; index < sampleMenuItems.length; index++) {
+    const item = sampleMenuItems[index];
+    await db
+      .insert(menuItems)
+      .values({
         ...item,
         sortOrder: index,
-      }))
-    )
-    .onConflictDoNothing({ target: menuItems.slug })
-    .returning({ slug: menuItems.slug });
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: menuItems.slug,
+        set: {
+          nameKa: item.nameKa,
+          nameRu: item.nameRu,
+          nameEn: item.nameEn,
+          descriptionKa: item.descriptionKa,
+          descriptionRu: item.descriptionRu,
+          descriptionEn: item.descriptionEn,
+          priceGel: item.priceGel,
+          pricingUnit: item.pricingUnit,
+          minQuantity: item.minQuantity,
+          maxQuantity: item.maxQuantity,
+          quickCounts: item.quickCounts,
+          variants: item.variants,
+          updatedAt: new Date(),
+        },
+      });
+    upsertedCount++;
+  }
 
-  console.log(`Inserted ${insertedMenu.length} new menu item(s).`);
+  console.log(`Upserted ${upsertedCount} menu item(s).`);
 
   const insertedTables = await db
     .insert(restaurantTables)

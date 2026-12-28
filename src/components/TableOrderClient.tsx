@@ -4,7 +4,16 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
-import { formatPrice, pickLocalizedText } from "@/lib/menu-helpers";
+import {
+  cartLineKey,
+  formatMenuItemPriceRange,
+  formatPrice,
+  formatQuantityLabel,
+  pickLocalizedText,
+  pickVariantLabel,
+  type MenuItemVariant,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
 import { normalizeOrderStatus } from "@/lib/order-workflow";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 
@@ -13,6 +22,11 @@ type OrderMenuItem = {
   slug: string;
   category: string;
   priceGel: string;
+  pricingUnit: PricingUnit;
+  minQuantity: number;
+  maxQuantity: number;
+  quickCounts: number[];
+  variants: MenuItemVariant[];
   isFeatured: boolean;
   nameKa: string;
   nameRu: string;
@@ -20,6 +34,12 @@ type OrderMenuItem = {
   descriptionKa: string;
   descriptionRu: string;
   descriptionEn: string;
+};
+
+type CartEntry = {
+  menuItemId: number;
+  variantKey: string | null;
+  quantity: number;
 };
 
 type TrackedOrder = {
@@ -36,6 +56,11 @@ type TrackedOrder = {
     itemNameEn: string;
     itemNameKa: string;
     itemNameRu: string;
+    variantKey?: string | null;
+    variantLabelEn?: string | null;
+    variantLabelKa?: string | null;
+    variantLabelRu?: string | null;
+    pricingUnit?: PricingUnit | string;
     unitPriceGel: string;
     quantity: number;
   }[];
@@ -84,7 +109,11 @@ export function TableOrderClient({
 
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [search, setSearch] = useState("");
-  const [cart, setCart] = useState<Record<number, number>>({});
+  const [selectedVariantByItem, setSelectedVariantByItem] = useState<
+    Record<number, string>
+  >({});
+  const [cart, setCart] = useState<Record<string, CartEntry>>({});
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [reviewOpen, setReviewOpen] = useState(false);
   const [guestName, setGuestName] = useState("");
   const [notes, setNotes] = useState("");
@@ -94,6 +123,11 @@ export function TableOrderClient({
   const [trackedNumbers, setTrackedNumbers] = useState<string[]>([]);
   const [trackedOrders, setTrackedOrders] = useState<TrackedOrder[]>([]);
   const [showTracker, setShowTracker] = useState(false);
+
+  const itemsById = useMemo(
+    () => new Map(items.map((item) => [item.id, item])),
+    [items]
+  );
 
   // Restore saved order numbers for this table session
   useEffect(() => {
@@ -169,41 +203,130 @@ export function TableOrderClient({
     });
   }, [items, category, search]);
 
-  const cartItems = useMemo(() => {
-    return items
-      .filter((item) => (cart[item.id] ?? 0) > 0)
-      .map((item) => ({
-        item,
-        qty: cart[item.id],
-        lineTotal: Number(item.priceGel) * cart[item.id],
-      }));
-  }, [items, cart]);
+  const cartLines = useMemo(() => {
+    return Object.entries(cart)
+      .map(([key, entry]) => {
+        const item = itemsById.get(entry.menuItemId);
+        if (!item || entry.quantity <= 0) return null;
+        const variant = entry.variantKey
+          ? item.variants.find((v) => v.key === entry.variantKey) ?? null
+          : null;
+        const unitPrice = variant
+          ? Number(variant.priceGel)
+          : Number(item.priceGel);
+        return {
+          key,
+          item,
+          variant,
+          variantKey: variant?.key ?? null,
+          qty: entry.quantity,
+          unitPrice,
+          lineTotal: unitPrice * entry.quantity,
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+  }, [cart, itemsById]);
 
   const cartSummary = useMemo(() => {
-    let count = 0;
+    let linesCount = 0;
     let total = 0;
-    for (const c of cartItems) {
-      count += c.qty;
+    for (const c of cartLines) {
+      linesCount += 1;
       total += c.lineTotal;
     }
-    return { count, total: total.toFixed(2) };
-  }, [cartItems]);
+    return { count: linesCount, total: total.toFixed(2) };
+  }, [cartLines]);
 
-  function adjustQty(id: number, delta: number) {
+  function getActiveVariant(item: OrderMenuItem): MenuItemVariant | null {
+    if (item.variants.length === 0) return null;
+    const chosenKey = selectedVariantByItem[item.id];
+    return (
+      item.variants.find((v) => v.key === chosenKey) ?? item.variants[0]
+    );
+  }
+
+  function setLineQty(
+    item: OrderMenuItem,
+    variantKey: string | null,
+    targetQty: number
+  ) {
+    const key = cartLineKey(item.id, variantKey);
+    setQtyDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+
     setCart((prev) => {
-      const next = Math.max(0, Math.min(20, (prev[id] ?? 0) + delta));
-      if (next === 0) {
+      if (targetQty <= 0) {
+        if (!(key in prev)) return prev;
         const copy = { ...prev };
-        delete copy[id];
+        delete copy[key];
         return copy;
       }
-      return { ...prev, [id]: next };
+      const clamped = Math.max(
+        item.minQuantity,
+        Math.min(item.maxQuantity, Math.floor(targetQty))
+      );
+      return {
+        ...prev,
+        [key]: {
+          menuItemId: item.id,
+          variantKey,
+          quantity: clamped,
+        },
+      };
     });
+  }
+
+  function adjustLineQty(
+    item: OrderMenuItem,
+    variantKey: string | null,
+    delta: number
+  ) {
+    const key = cartLineKey(item.id, variantKey);
+    const current = cart[key]?.quantity ?? 0;
+    if (delta > 0) {
+      if (current === 0) {
+        setLineQty(item, variantKey, item.minQuantity);
+      } else {
+        setLineQty(item, variantKey, current + delta);
+      }
+    } else {
+      if (current <= item.minQuantity) {
+        setLineQty(item, variantKey, 0);
+      } else {
+        setLineQty(item, variantKey, current + delta);
+      }
+    }
+  }
+
+  function handleQtyDraftChange(key: string, value: string) {
+    if (/^\d{0,4}$/.test(value)) {
+      setQtyDrafts((prev) => ({ ...prev, [key]: value }));
+    }
+  }
+
+  function commitQtyDraft(item: OrderMenuItem, variantKey: string | null) {
+    const key = cartLineKey(item.id, variantKey);
+    const raw = qtyDrafts[key];
+    if (raw === undefined) return;
+    if (raw.trim() === "" || Number(raw) === 0) {
+      setLineQty(item, variantKey, 0);
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setLineQty(item, variantKey, 0);
+      return;
+    }
+    setLineQty(item, variantKey, Math.floor(parsed));
   }
 
   async function handlePlaceOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (cartItems.length === 0) return;
+    if (cartLines.length === 0) return;
 
     setSubmitting(true);
     setError(null);
@@ -217,8 +340,9 @@ export function TableOrderClient({
           guestName,
           notes,
           locale,
-          items: cartItems.map((c) => ({
+          items: cartLines.map((c) => ({
             menuItemId: c.item.id,
+            variantKey: c.variantKey,
             quantity: c.qty,
           })),
         }),
@@ -251,6 +375,7 @@ export function TableOrderClient({
       }
 
       setCart({});
+      setQtyDrafts({});
       setNotes("");
       setReviewOpen(false);
       setShowTracker(true);
@@ -383,26 +508,46 @@ export function TableOrderClient({
                     )}
 
                     <ul className="mt-4 space-y-1.5 border-t border-champagne/10 pt-3 text-sm text-ivory/85">
-                      {order.items.map((it) => (
-                        <li
-                          key={it.id}
-                          className="flex items-center justify-between gap-3"
-                        >
-                          <span>
-                            {it.quantity}×{" "}
-                            {pickLocalizedText(
-                              locale,
-                              it.itemNameKa,
-                              it.itemNameRu,
-                              it.itemNameEn
-                            )}
-                          </span>
-                          <span className="text-champagne-light">
-                            {(Number(it.unitPriceGel) * it.quantity).toFixed(2)}{" "}
-                            {tMenu("currency")}
-                          </span>
-                        </li>
-                      ))}
+                      {order.items.map((it) => {
+                        const vLabel = it.variantLabelEn
+                          ? pickVariantLabel(locale, {
+                              labelKa: it.variantLabelKa || it.variantLabelEn,
+                              labelRu: it.variantLabelRu || it.variantLabelEn,
+                              labelEn: it.variantLabelEn,
+                            })
+                          : null;
+                        return (
+                          <li
+                            key={it.id}
+                            className="flex items-center justify-between gap-3"
+                          >
+                            <span>
+                              {formatQuantityLabel(
+                                it.quantity,
+                                it.pricingUnit,
+                                t("pieceShort")
+                              )}{" "}
+                              {pickLocalizedText(
+                                locale,
+                                it.itemNameKa,
+                                it.itemNameRu,
+                                it.itemNameEn
+                              )}
+                              {vLabel && (
+                                <span className="ml-2 rounded-[4px] border border-champagne/30 bg-champagne/10 px-1.5 py-0.5 text-[11px] text-champagne-light">
+                                  {vLabel}
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 text-champagne-light">
+                              {(Number(it.unitPriceGel) * it.quantity).toFixed(
+                                2
+                              )}{" "}
+                              {tMenu("currency")}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
 
                     <div className="mt-3 flex items-center justify-between border-t border-champagne/10 pt-2.5 text-sm">
@@ -474,13 +619,33 @@ export function TableOrderClient({
               item.descriptionRu,
               item.descriptionEn
             );
-            const qty = cart[item.id] ?? 0;
+
+            const activeVariant = getActiveVariant(item);
+            const activeKey = cartLineKey(item.id, activeVariant?.key ?? null);
+            const qty = cart[activeKey]?.quantity ?? 0;
+            const activePriceGel = activeVariant
+              ? activeVariant.priceGel
+              : item.priceGel;
+
+            const totalLinesForDish = cartLines.filter(
+              (l) => l.item.id === item.id
+            );
+            const totalUnitsForDish = totalLinesForDish.reduce(
+              (acc, l) => acc + l.qty,
+              0
+            );
+            const hasOtherVariantsInCart =
+              item.variants.length > 0 && totalUnitsForDish > qty;
+
+            const draftVal = qtyDrafts[activeKey];
+            const inputDisplay =
+              draftVal !== undefined ? draftVal : String(qty);
 
             return (
               <article
                 key={item.id}
                 className={`flex flex-col justify-between rounded-[6px] border p-5 transition-colors ${
-                  qty > 0
+                  totalUnitsForDish > 0
                     ? "border-champagne/55 bg-noir-2"
                     : "border-champagne/18 bg-noir-2/70"
                 }`}
@@ -490,40 +655,178 @@ export function TableOrderClient({
                     <h3 className="font-serif text-xl font-normal text-champagne-light">
                       {name}
                     </h3>
-                    <span className="shrink-0 font-sans text-base text-ivory">
-                      {formatPrice(item.priceGel)} {tMenu("currency")}
+                    <span className="shrink-0 text-right font-sans text-base text-ivory">
+                      {activeVariant
+                        ? `${formatPrice(activePriceGel)} ${tMenu("currency")}${item.pricingUnit === "piece" ? ` / ${t("pieceShort")}` : ""}`
+                        : formatMenuItemPriceRange(
+                            item,
+                            tMenu("currency"),
+                            t("pieceShort")
+                          )}
                     </span>
                   </div>
+
                   <p className="mt-2 text-sm font-light leading-relaxed text-ivory/80">
                     {description}
                   </p>
+
+                  {item.pricingUnit === "piece" && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <span className="rounded-[4px] border border-champagne/30 bg-champagne/10 px-2 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                        {t("minPieces", { count: item.minQuantity })}
+                      </span>
+                      {hasOtherVariantsInCart && (
+                        <span className="rounded-[4px] border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200">
+                          {t("inCartCount", {
+                            count: formatQuantityLabel(
+                              totalUnitsForDish,
+                              item.pricingUnit,
+                              t("pieceShort")
+                            ),
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {item.pricingUnit !== "piece" && hasOtherVariantsInCart && (
+                    <p className="mt-2 text-[11px] text-emerald-200">
+                      {t("inCartCount", { count: String(totalUnitsForDish) })}
+                    </p>
+                  )}
+
+                  {/* Size / Variant Selector */}
+                  {item.variants.length > 0 && (
+                    <div className="mt-3.5">
+                      <p className="mb-1.5 text-[10px] uppercase tracking-[0.18em] text-ivory-dim">
+                        {t("sizeLabel")}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {item.variants.map((v) => {
+                          const isSelected = activeVariant?.key === v.key;
+                          const vQty =
+                            cart[cartLineKey(item.id, v.key)]?.quantity ?? 0;
+                          return (
+                            <button
+                              key={v.key}
+                              type="button"
+                              onClick={() =>
+                                setSelectedVariantByItem((prev) => ({
+                                  ...prev,
+                                  [item.id]: v.key,
+                                }))
+                              }
+                              className={`cursor-pointer rounded-[6px] border px-2.5 py-1.5 text-xs transition-colors ${
+                                isSelected
+                                  ? "border-champagne bg-champagne/20 text-champagne-light"
+                                  : "border-champagne/20 text-ivory/75 hover:border-champagne/50"
+                              }`}
+                            >
+                              {pickVariantLabel(locale, v)}{" "}
+                              <span className="text-ivory/60">
+                                {formatPrice(v.priceGel)} {tMenu("currency")}
+                              </span>
+                              {vQty > 0 && (
+                                <span className="ml-1.5 rounded-[3px] bg-champagne px-1 text-[10px] font-medium text-noir">
+                                  {vQty}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Counts (e.g., 5, 10, 15, 20 pcs for Khinkali) */}
+                  {item.quickCounts.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {item.quickCounts.map((count) => {
+                        const activeCount = qty === count;
+                        return (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() =>
+                              setLineQty(
+                                item,
+                                activeVariant?.key ?? null,
+                                count
+                              )
+                            }
+                            className={`cursor-pointer rounded-[6px] border px-2.5 py-1 text-xs transition-colors ${
+                              activeCount
+                                ? "border-champagne bg-champagne text-noir font-medium"
+                                : "border-champagne/25 text-champagne-light/90 hover:border-champagne"
+                            }`}
+                          >
+                            {item.pricingUnit === "piece"
+                              ? t("piecesCount", { count })
+                              : `${count}×`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                <div className="mt-5 flex items-center justify-end">
+                <div className="mt-5 flex items-center justify-between gap-3">
+                  {qty > 0 ? (
+                    <span className="text-xs text-champagne-light">
+                      {(Number(activePriceGel) * qty).toFixed(2)}{" "}
+                      {tMenu("currency")}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+
                   {qty === 0 ? (
                     <button
                       type="button"
-                      onClick={() => adjustQty(item.id, 1)}
-                      className="cursor-pointer rounded-[6px] border border-champagne/40 px-4 py-2 text-xs uppercase tracking-[0.18em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
+                      onClick={() =>
+                        adjustLineQty(item, activeVariant?.key ?? null, 1)
+                      }
+                      className="cursor-pointer rounded-[6px] border border-champagne/40 px-4 py-2 text-xs uppercase tracking-[0.16em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
                     >
-                      + {t("add")}
+                      {item.pricingUnit === "piece" && item.minQuantity > 1
+                        ? `+ ${t("addPieces", { count: item.minQuantity })}`
+                        : `+ ${t("add")}`}
                     </button>
                   ) : (
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => adjustQty(item.id, -1)}
+                        onClick={() =>
+                          adjustLineQty(item, activeVariant?.key ?? null, -1)
+                        }
                         aria-label={`Remove ${name}`}
                         className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/35 text-base text-ivory hover:border-champagne"
                       >
                         −
                       </button>
-                      <span className="w-6 text-center text-base font-medium text-champagne-light">
-                        {qty}
-                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`Quantity for ${name}`}
+                        value={inputDisplay}
+                        onChange={(e) =>
+                          handleQtyDraftChange(activeKey, e.target.value)
+                        }
+                        onBlur={() =>
+                          commitQtyDraft(item, activeVariant?.key ?? null)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="h-9 w-14 rounded-[6px] border border-champagne/35 bg-noir text-center text-sm font-medium text-champagne-light outline-none focus:border-champagne"
+                      />
                       <button
                         type="button"
-                        onClick={() => adjustQty(item.id, 1)}
+                        onClick={() =>
+                          adjustLineQty(item, activeVariant?.key ?? null, 1)
+                        }
                         aria-label={`Add ${name}`}
                         className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne bg-champagne text-base text-noir hover:bg-champagne-light"
                       >
@@ -593,40 +896,66 @@ export function TableOrderClient({
 
             <form onSubmit={handlePlaceOrder} className="mt-6 space-y-5">
               <div className="divide-y divide-champagne/10 rounded-[6px] border border-champagne/20 bg-noir">
-                {cartItems.map(({ item, qty, lineTotal }) => {
+                {cartLines.map(({ key, item, variant, variantKey, qty, lineTotal }) => {
                   const name = pickLocalizedText(
                     locale,
                     item.nameKa,
                     item.nameRu,
                     item.nameEn
                   );
+                  const draftVal = qtyDrafts[key];
+                  const inputDisplay =
+                    draftVal !== undefined ? draftVal : String(qty);
+
                   return (
                     <div
-                      key={item.id}
+                      key={key}
                       className="flex items-center justify-between gap-3 px-4 py-3"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-serif text-lg text-ivory">
                           {name}
+                          {variant && (
+                            <span className="ml-2 font-sans text-xs text-champagne-light">
+                              ({pickVariantLabel(locale, variant)})
+                            </span>
+                          )}
                         </p>
                         <p className="text-xs text-champagne-light">
-                          {lineTotal.toFixed(2)} {tMenu("currency")}
+                          {formatQuantityLabel(
+                            qty,
+                            item.pricingUnit,
+                            t("pieceShort")
+                          )}{" "}
+                          · {lineTotal.toFixed(2)} {tMenu("currency")}
                         </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => adjustQty(item.id, -1)}
+                          onClick={() => adjustLineQty(item, variantKey, -1)}
                           className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
                         >
                           −
                         </button>
-                        <span className="w-6 text-center text-sm text-champagne-light">
-                          {qty}
-                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={inputDisplay}
+                          onChange={(e) =>
+                            handleQtyDraftChange(key, e.target.value)
+                          }
+                          onBlur={() => commitQtyDraft(item, variantKey)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="h-8 w-12 rounded-[6px] border border-champagne/30 bg-noir-2 text-center text-sm text-champagne-light outline-none focus:border-champagne"
+                        />
                         <button
                           type="button"
-                          onClick={() => adjustQty(item.id, 1)}
+                          onClick={() => adjustLineQty(item, variantKey, 1)}
                           className="h-8 w-8 cursor-pointer rounded-[6px] border border-champagne/30 text-sm text-ivory"
                         >
                           +
@@ -681,6 +1010,7 @@ export function TableOrderClient({
                   type="button"
                   onClick={() => {
                     setCart({});
+                    setQtyDrafts({});
                     setReviewOpen(false);
                   }}
                   className="cursor-pointer text-xs uppercase tracking-[0.16em] text-ivory-dim hover:text-red-200"

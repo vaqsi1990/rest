@@ -4,6 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  formatMenuItemPriceRange,
+  formatPrice,
+  formatQuantityLabel,
+  getMinVariantPrice,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
+import {
   getOrderDelayInfo,
   normalizeOrderStatus,
   ORDER_STATUSES,
@@ -12,7 +19,6 @@ import type {
   MenuItemRecord,
   ReservationRecord,
   RestaurantSettingsRecord,
-  StorageMode,
   TableOrderRecord,
   TableRecord,
 } from "@/lib/store";
@@ -27,7 +33,6 @@ type TabKey =
   | "settings";
 
 type InitialData = {
-  storage: StorageMode;
   menuItems: MenuItemRecord[];
   reservations: ReservationRecord[];
   tables: TableRecord[];
@@ -63,11 +68,24 @@ const ORDER_STATUS_STYLES: Record<string, string> = {
   CANCELLED: "border-red-400/35 bg-red-500/15 text-red-200",
 };
 
+type VariantDraft = {
+  key: string;
+  labelEn: string;
+  labelKa: string;
+  labelRu: string;
+  priceGel: string;
+};
+
 type DishDraft = {
   id?: number;
   slug: string;
   category: string;
   priceGel: string;
+  pricingUnit: PricingUnit;
+  minQuantity: string;
+  maxQuantity: string;
+  quickCountsText: string;
+  variants: VariantDraft[];
   sortOrder: string;
   isFeatured: boolean;
   isAvailable: boolean;
@@ -85,6 +103,11 @@ function emptyDishDraft(nextSortOrder: number): DishDraft {
     slug: "",
     category: "mains",
     priceGel: "",
+    pricingUnit: "portion",
+    minQuantity: "1",
+    maxQuantity: "50",
+    quickCountsText: "",
+    variants: [],
     sortOrder: String(nextSortOrder),
     isFeatured: false,
     isAvailable: true,
@@ -104,6 +127,17 @@ function dishToDraft(item: MenuItemRecord): DishDraft {
     slug: item.slug,
     category: item.category,
     priceGel: item.priceGel,
+    pricingUnit: item.pricingUnit ?? "portion",
+    minQuantity: String(item.minQuantity ?? 1),
+    maxQuantity: String(item.maxQuantity ?? 50),
+    quickCountsText: (item.quickCounts ?? []).join(", "),
+    variants: (item.variants ?? []).map((v) => ({
+      key: v.key,
+      labelEn: v.labelEn,
+      labelKa: v.labelKa,
+      labelRu: v.labelRu,
+      priceGel: v.priceGel,
+    })),
     sortOrder: String(item.sortOrder),
     isFeatured: item.isFeatured,
     isAvailable: item.isAvailable,
@@ -139,7 +173,6 @@ function formatClock(iso: string | null): string {
 export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>("overview");
-  const [storage, setStorage] = useState<StorageMode>(initialData.storage);
   const [menuItems, setMenuItems] = useState<MenuItemRecord[]>(
     initialData.menuItems
   );
@@ -212,7 +245,6 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       }
       if (!res.ok) throw new Error("Failed");
       const data = (await res.json()) as InitialData;
-      setStorage(data.storage);
       setMenuItems(data.menuItems);
       setReservations(data.reservations);
       setTables(data.tables);
@@ -567,14 +599,61 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       : "/api/admin/menu";
     const method = isEditing ? "PATCH" : "POST";
 
+    const minQuantity = Math.max(1, Math.floor(Number(dishDraft.minQuantity) || 1));
+    const maxQuantity = Math.max(
+      minQuantity,
+      Math.floor(
+        Number(dishDraft.maxQuantity) ||
+          (dishDraft.pricingUnit === "piece" ? 100 : 50)
+      )
+    );
+    const quickCounts = dishDraft.quickCountsText
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= minQuantity && n <= maxQuantity);
+    const cleanedVariants = dishDraft.variants
+      .filter(
+        (v) =>
+          v.labelEn.trim() ||
+          v.labelKa.trim() ||
+          v.labelRu.trim() ||
+          v.priceGel.trim()
+      )
+      .map((v) => ({
+        key: v.key,
+        labelEn: v.labelEn.trim(),
+        labelKa: v.labelKa.trim() || v.labelEn.trim(),
+        labelRu: v.labelRu.trim() || v.labelEn.trim(),
+        priceGel: v.priceGel.trim(),
+      }));
+    const computedPrice =
+      cleanedVariants.length > 0
+        ? Number(getMinVariantPrice(cleanedVariants, dishDraft.priceGel))
+        : Number(dishDraft.priceGel);
+
     try {
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...dishDraft,
-          priceGel: Number(dishDraft.priceGel),
+          slug: dishDraft.slug,
+          category: dishDraft.category,
+          priceGel: computedPrice,
+          pricingUnit: dishDraft.pricingUnit,
+          minQuantity,
+          maxQuantity,
+          quickCounts,
+          variants: cleanedVariants,
           sortOrder: Number(dishDraft.sortOrder) || 0,
+          isFeatured: dishDraft.isFeatured,
+          isAvailable: dishDraft.isAvailable,
+          allowPreorder: dishDraft.allowPreorder,
+          nameEn: dishDraft.nameEn,
+          nameKa: dishDraft.nameKa,
+          nameRu: dishDraft.nameRu,
+          descriptionEn: dishDraft.descriptionEn,
+          descriptionKa: dishDraft.descriptionKa,
+          descriptionRu: dishDraft.descriptionRu,
         }),
       });
       if (res.status === 401) {
@@ -705,30 +784,6 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className={`inline-flex items-center gap-2 rounded-[6px] border px-3 py-1.5 text-xs tracking-wider ${
-                storage === "neon"
-                  ? "border-emerald-400/35 bg-emerald-500/10 text-emerald-200"
-                  : "border-champagne/35 bg-champagne/10 text-champagne-light"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  storage === "neon" ? "bg-emerald-400" : "bg-champagne"
-                }`}
-              />
-              {storage === "neon" ? "Neon PostgreSQL" : "Local Dev Store"}
-            </span>
-
-            <Link
-              href="/serving"
-              prefetch={false}
-              target="_blank"
-              className="rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-emerald-200 transition-colors hover:bg-emerald-500/20"
-            >
-              Serving ↗
-            </Link>
-
             <span
               className={`rounded-[6px] border px-3 py-2 text-xs uppercase tracking-wider ${
                 sseConnected
@@ -923,7 +978,10 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                         </div>
                         <p className="mt-1 text-xs text-ivory/75">
                           {o.items
-                            .map((it) => `${it.quantity}× ${it.itemNameEn}`)
+                            .map(
+                              (it) =>
+                                `${formatQuantityLabel(it.quantity, it.pricingUnit, "pcs")} ${it.itemNameEn}${it.variantLabelEn ? ` (${it.variantLabelEn})` : ""}`
+                            )
                             .join(", ")}
                         </p>
                       </div>
@@ -1288,9 +1346,18 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                               >
                                 <span className="text-ivory">
                                   <span className="mr-2 text-champagne-light">
-                                    {it.quantity}×
+                                    {formatQuantityLabel(
+                                      it.quantity,
+                                      it.pricingUnit,
+                                      "pcs"
+                                    )}
                                   </span>
                                   {it.itemNameEn}
+                                  {it.variantLabelEn && (
+                                    <span className="ml-2 rounded-[4px] border border-champagne/35 bg-champagne/10 px-1.5 py-0.5 text-[11px] uppercase tracking-wider text-champagne-light">
+                                      {it.variantLabelEn}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="text-champagne-light">
                                   {(
@@ -1474,7 +1541,17 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                                     className="flex items-center justify-between gap-4"
                                   >
                                     <span>
-                                      {it.quantity}× {it.itemNameEn}
+                                      {formatQuantityLabel(
+                                        it.quantity,
+                                        it.pricingUnit,
+                                        "pcs"
+                                      )}{" "}
+                                      {it.itemNameEn}
+                                      {it.variantLabelEn && (
+                                        <span className="ml-2 rounded-[4px] border border-champagne/30 bg-champagne/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-champagne-light">
+                                          {it.variantLabelEn}
+                                        </span>
+                                      )}
                                     </span>
                                     <span className="shrink-0 text-champagne-light">
                                       {(
@@ -1646,7 +1723,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             {item.category}
                           </span>
                           <span className="font-sans text-base text-ivory">
-                            {Number(item.priceGel).toFixed(2)} ₾
+                            {formatMenuItemPriceRange(item, "₾", "pc")}
                           </span>
                         </div>
                         <p className="mt-1 text-sm text-ivory/70">
@@ -1655,6 +1732,31 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                         <p className="mt-1.5 text-sm font-light text-ivory/60">
                           {item.descriptionEn}
                         </p>
+                        {(item.variants.length > 0 ||
+                          item.pricingUnit === "piece" ||
+                          item.quickCounts.length > 0) && (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {item.variants.map((v) => (
+                              <span
+                                key={v.key}
+                                className="rounded-[4px] border border-champagne/25 bg-noir px-2 py-0.5 text-[11px] text-champagne-light"
+                              >
+                                {v.labelEn} {formatPrice(v.priceGel)} ₾
+                              </span>
+                            ))}
+                            {item.pricingUnit === "piece" && (
+                              <span className="rounded-[4px] border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-200">
+                                Per piece · Min {item.minQuantity} · Max{" "}
+                                {item.maxQuantity}
+                              </span>
+                            )}
+                            {item.quickCounts.length > 0 && (
+                              <span className="rounded-[4px] border border-ivory/20 bg-white/5 px-2 py-0.5 text-[11px] text-ivory/70">
+                                Quick: {item.quickCounts.join(", ")}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -1968,19 +2070,31 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
                 <div>
                   <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
-                    Price (₾)
+                    {dishDraft.variants.length > 0
+                      ? "Base Price (auto min)"
+                      : dishDraft.pricingUnit === "piece"
+                        ? "Price per Piece (₾)"
+                        : "Price (₾)"}
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0.01"
-                    required
-                    value={dishDraft.priceGel}
+                    required={dishDraft.variants.length === 0}
+                    disabled={dishDraft.variants.length > 0}
+                    value={
+                      dishDraft.variants.length > 0
+                        ? getMinVariantPrice(
+                            dishDraft.variants,
+                            dishDraft.priceGel
+                          )
+                        : dishDraft.priceGel
+                    }
                     onChange={(e) =>
                       setDishDraft({ ...dishDraft, priceGel: e.target.value })
                     }
                     placeholder="24.00"
-                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2.5 text-sm text-ivory outline-none focus:border-champagne disabled:opacity-60"
                   />
                 </div>
 
@@ -2012,6 +2126,247 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
                   />
                 </div>
+              </div>
+
+              <div className="grid gap-4 rounded-[6px] border border-champagne/15 bg-noir/60 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Pricing Mode
+                  </label>
+                  <select
+                    value={dishDraft.pricingUnit}
+                    onChange={(e) => {
+                      const nextUnit =
+                        e.target.value === "piece" ? "piece" : "portion";
+                      setDishDraft({
+                        ...dishDraft,
+                        pricingUnit: nextUnit,
+                        minQuantity:
+                          nextUnit === "piece" && dishDraft.minQuantity === "1"
+                            ? "5"
+                            : dishDraft.minQuantity,
+                        maxQuantity:
+                          nextUnit === "piece" && dishDraft.maxQuantity === "50"
+                            ? "100"
+                            : dishDraft.maxQuantity,
+                        quickCountsText:
+                          nextUnit === "piece" && !dishDraft.quickCountsText
+                            ? "5, 10, 15, 20"
+                            : dishDraft.quickCountsText,
+                      });
+                    }}
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                  >
+                    <option value="portion">Per Portion</option>
+                    <option value="piece">Per Piece (e.g. Khinkali)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Min Count
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={dishDraft.minQuantity}
+                    onChange={(e) =>
+                      setDishDraft({
+                        ...dishDraft,
+                        minQuantity: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Max Count
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={dishDraft.maxQuantity}
+                    onChange={(e) =>
+                      setDishDraft({
+                        ...dishDraft,
+                        maxQuantity: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-[0.18em] text-champagne">
+                    Quick Counts
+                  </label>
+                  <input
+                    type="text"
+                    value={dishDraft.quickCountsText}
+                    onChange={(e) =>
+                      setDishDraft({
+                        ...dishDraft,
+                        quickCountsText: e.target.value,
+                      })
+                    }
+                    placeholder="5, 10, 15, 20"
+                    className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2 text-sm text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                  />
+                </div>
+              </div>
+
+              {/* Sizes / Options Builder */}
+              <div className="space-y-3 rounded-[6px] border border-champagne/15 bg-noir/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs uppercase tracking-[0.18em] text-champagne">
+                      Sizes / Options (optional)
+                    </p>
+                    <p className="mt-0.5 text-xs text-ivory-dim">
+                      Add Small / Medium / Large, Boiled / Fried, Glass / Bottle, etc.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDishDraft({
+                          ...dishDraft,
+                          variants: [
+                            {
+                              key: "small",
+                              labelEn: "Small",
+                              labelKa: "პატარა",
+                              labelRu: "Маленький",
+                              priceGel: dishDraft.priceGel || "18.00",
+                            },
+                            {
+                              key: "medium",
+                              labelEn: "Medium",
+                              labelKa: "საშუალო",
+                              labelRu: "Средний",
+                              priceGel: "",
+                            },
+                            {
+                              key: "large",
+                              labelEn: "Large",
+                              labelKa: "დიდი",
+                              labelRu: "Большой",
+                              priceGel: "",
+                            },
+                          ],
+                        })
+                      }
+                      className="cursor-pointer rounded-[6px] border border-champagne/30 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:border-champagne"
+                    >
+                      + Add S / M / L
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDishDraft({
+                          ...dishDraft,
+                          variants: [
+                            ...dishDraft.variants,
+                            {
+                              key: "",
+                              labelEn: "",
+                              labelKa: "",
+                              labelRu: "",
+                              priceGel: "",
+                            },
+                          ],
+                        })
+                      }
+                      className="cursor-pointer rounded-[6px] border border-champagne/40 bg-champagne/10 px-2.5 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
+                    >
+                      + Add Size
+                    </button>
+                  </div>
+                </div>
+
+                {dishDraft.variants.length > 0 && (
+                  <div className="space-y-2">
+                    {dishDraft.variants.map((variant, idx) => (
+                      <div
+                        key={idx}
+                        className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_100px_auto]"
+                      >
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label EN (e.g. Large)"
+                          value={variant.labelEn}
+                          onChange={(e) => {
+                            const next = [...dishDraft.variants];
+                            next[idx] = { ...variant, labelEn: e.target.value };
+                            setDishDraft({ ...dishDraft, variants: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label KA (დიდი)"
+                          value={variant.labelKa}
+                          onChange={(e) => {
+                            const next = [...dishDraft.variants];
+                            next[idx] = { ...variant, labelKa: e.target.value };
+                            setDishDraft({ ...dishDraft, variants: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Label RU (Большой)"
+                          value={variant.labelRu}
+                          onChange={(e) => {
+                            const next = [...dishDraft.variants];
+                            next[idx] = { ...variant, labelRu: e.target.value };
+                            setDishDraft({ ...dishDraft, variants: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          placeholder="Price ₾"
+                          value={variant.priceGel}
+                          onChange={(e) => {
+                            const next = [...dishDraft.variants];
+                            next[idx] = {
+                              ...variant,
+                              priceGel: e.target.value,
+                            };
+                            setDishDraft({ ...dishDraft, variants: next });
+                          }}
+                          className="rounded-[6px] border border-champagne/25 bg-noir px-2.5 py-2 text-xs text-ivory outline-none placeholder:text-ivory/30 focus:border-champagne"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDishDraft({
+                              ...dishDraft,
+                              variants: dishDraft.variants.filter(
+                                (_, i) => i !== idx
+                              ),
+                            })
+                          }
+                          className="cursor-pointer rounded-[6px] border border-red-400/30 px-2.5 py-2 text-xs text-red-200 hover:bg-red-500/10"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-6">

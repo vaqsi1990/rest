@@ -59,7 +59,7 @@ export function canRolePerformTransition(
   }
 
   if (to === "SERVED") {
-    return role === "server"
+    return role === "kitchen" || role === "server"
       ? { ok: true }
       : { ok: false, reason: "forbidden_role" };
   }

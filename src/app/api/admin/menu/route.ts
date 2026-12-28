@@ -3,6 +3,13 @@ import { NextResponse } from "next/server";
 import { MENU_CATEGORIES, type MenuCategory } from "@/db/schema";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
+  getMinVariantPrice,
+  normalizeQuickCountsInput,
+  normalizeVariantsInput,
+  PRICING_UNITS,
+  type PricingUnit,
+} from "@/lib/menu-helpers";
+import {
   createMenuItem,
   DuplicateSlugError,
   listMenuItems,
@@ -23,6 +30,17 @@ function asCategory(val: unknown): MenuCategory | null {
     (MENU_CATEGORIES as readonly string[]).includes(val)
   ) {
     return val as MenuCategory;
+  }
+  return null;
+}
+
+function asPricingUnit(val: unknown): PricingUnit | null {
+  if (val === undefined || val === null || val === "") return "portion";
+  if (
+    typeof val === "string" &&
+    (PRICING_UNITS as readonly string[]).includes(val)
+  ) {
+    return val as PricingUnit;
   }
   return null;
 }
@@ -59,7 +77,50 @@ export async function POST(request: Request) {
   const rawSlug = typeof body.slug === "string" ? body.slug : "";
   const slug = toSlug(rawSlug || nameEn);
   const category = asCategory(body.category);
-  const priceNum = Number(body.priceGel);
+  const pricingUnit = asPricingUnit(body.pricingUnit);
+  const variants = normalizeVariantsInput(body.variants);
+
+  if (pricingUnit === null || variants === null) {
+    return NextResponse.json({ error: "validation_error" }, { status: 400 });
+  }
+
+  const minQuantity =
+    body.minQuantity === undefined || body.minQuantity === ""
+      ? 1
+      : Number(body.minQuantity);
+  const maxQuantity =
+    body.maxQuantity === undefined || body.maxQuantity === ""
+      ? pricingUnit === "piece"
+        ? 100
+        : 50
+      : Number(body.maxQuantity);
+
+  if (
+    !Number.isInteger(minQuantity) ||
+    minQuantity < 1 ||
+    minQuantity > 100 ||
+    !Number.isInteger(maxQuantity) ||
+    maxQuantity < minQuantity ||
+    maxQuantity > 500
+  ) {
+    return NextResponse.json({ error: "invalid_quantity_bounds" }, { status: 400 });
+  }
+
+  const quickCounts = normalizeQuickCountsInput(
+    body.quickCounts,
+    minQuantity,
+    maxQuantity
+  );
+
+  const rawPrice =
+    body.priceGel === undefined || body.priceGel === null || body.priceGel === ""
+      ? ""
+      : String(body.priceGel);
+  const resolvedPriceGel =
+    variants.length > 0
+      ? getMinVariantPrice(variants, rawPrice)
+      : Number(rawPrice).toFixed(2);
+  const priceNum = Number(resolvedPriceGel);
   const sortOrderNum =
     body.sortOrder === undefined ? 0 : Number(body.sortOrder);
 
@@ -84,7 +145,12 @@ export async function POST(request: Request) {
     const item = await createMenuItem({
       slug,
       category,
-      priceGel: priceNum.toFixed(2),
+      priceGel: resolvedPriceGel,
+      pricingUnit,
+      minQuantity,
+      maxQuantity,
+      quickCounts,
+      variants,
       isFeatured: Boolean(body.isFeatured),
       isAvailable: body.isAvailable === undefined ? true : Boolean(body.isAvailable),
       allowPreorder:
