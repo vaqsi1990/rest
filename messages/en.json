@@ -94,7 +94,8 @@
       "starters": "To begin",
       "mains": "From the hearth",
       "desserts": "Sweet finish",
-      "drinks": "From the bar"
+      "non_alcohol_drinks": "Refreshments & Soft Drinks",
+      "alcohol_drinks": "Wines & Spirits"
     }
   },
   "Dietary": {
@@ -113,7 +114,8 @@
     "starters": "Starters",
     "mains": "Mains",
     "desserts": "Desserts",
-    "drinks": "Drinks"
+    "non_alcohol_drinks": "Non-Alcoholic Drinks",
+    "alcohol_drinks": "Alcoholic Drinks"
   },
   "Testimonials": {
     "eyebrow": "Verified Guest Feedback",

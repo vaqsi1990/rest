@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DIETARY_TAGS,
+  formatCategoryLabel,
   formatMenuItemPriceRange,
   formatPrice,
   formatQuantityLabel,
   getMinVariantPrice,
+  normalizeCategory,
   type DietaryTag,
   type MenuStation,
   type PricingUnit,
@@ -32,6 +34,7 @@ import { PasswordManager } from "./PasswordManager";
 import { ReviewsManager } from "./ReviewsManager";
 import { ServiceRequestsBar } from "./ServiceRequestsBar";
 import { TablesManager } from "./TablesManager";
+import { WaitersManager } from "./WaitersManager";
 
 type TabKey =
   | "overview"
@@ -54,7 +57,13 @@ type InitialData = {
 
 type ToastState = { type: "success" | "error"; message: string } | null;
 
-const CATEGORIES = ["starters", "mains", "desserts", "drinks"] as const;
+const CATEGORIES = [
+  "starters",
+  "mains",
+  "desserts",
+  "non_alcohol_drinks",
+  "alcohol_drinks",
+] as const;
 const STATUSES = [
   "pending",
   "confirmed",
@@ -157,7 +166,7 @@ function dishToDraft(item: MenuItemRecord): DishDraft {
   return {
     id: item.id,
     slug: item.slug,
-    category: item.category,
+    category: normalizeCategory(item.category),
     priceGel: item.priceGel,
     pricingUnit: item.pricingUnit ?? "portion",
     minQuantity: String(item.minQuantity ?? 1),
@@ -510,7 +519,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const filteredMenu = useMemo(() => {
     const q = menuQuery.trim().toLowerCase();
     return menuItems.filter((m) => {
-      const catOk = menuFilter === "all" || m.category === menuFilter;
+      const catOk =
+        menuFilter === "all" || normalizeCategory(m.category) === menuFilter;
       const queryOk =
         !q ||
         m.nameEn.toLowerCase().includes(q) ||
@@ -2048,7 +2058,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                         : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
                     }`}
                   >
-                    {cat}
+                    {formatCategoryLabel(cat)}
                   </button>
                 ))}
               </div>
@@ -2091,7 +2101,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             {item.nameEn}
                           </h3>
                           <span className="rounded-[4px] border border-champagne/25 px-2 py-0.5 text-[11px] uppercase tracking-wider text-ivory/75">
-                            {item.category}
+                            {formatCategoryLabel(item.category)}
                           </span>
                           <span className="font-sans text-base text-ivory">
                             {formatMenuItemPriceRange(item, "₾", "pc")}
@@ -2625,6 +2635,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                 }))
               }
             />
+
+            <WaitersManager onToast={showToast} />
           </div>
         )}
       </main>
@@ -2663,14 +2675,22 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   </label>
                   <select
                     value={dishDraft.category}
-                    onChange={(e) =>
-                      setDishDraft({ ...dishDraft, category: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      const isDrink =
+                        nextCat === "non_alcohol_drinks" ||
+                        nextCat === "alcohol_drinks";
+                      setDishDraft({
+                        ...dishDraft,
+                        category: nextCat,
+                        station: isDrink ? "bar" : "kitchen",
+                      });
+                    }}
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-3 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c} value={c}>
-                        {c}
+                        {formatCategoryLabel(c)}
                       </option>
                     ))}
                   </select>

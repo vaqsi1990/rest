@@ -12,6 +12,7 @@ import {
   formatPrice,
   formatQuantityLabel,
   isDishCurrentlyAvailable,
+  normalizeCategory,
   pickLocalizedText,
   pickVariantLabel,
   type DietaryTag,
@@ -94,7 +95,14 @@ type TabSummary = {
   totalGel: string;
 };
 
-const CATEGORIES = ["all", "starters", "mains", "desserts", "drinks"] as const;
+const CATEGORIES = [
+  "all",
+  "starters",
+  "mains",
+  "desserts",
+  "non_alcohol_drinks",
+  "alcohol_drinks",
+] as const;
 const PROGRESS_STEPS = [
   "NEW",
   "ACCEPTED",
@@ -143,6 +151,7 @@ export function TableOrderClient({
   const tDiet = useTranslations("Dietary");
 
   const pinStorageKey = `nr_pin_${table.qrToken}`;
+  const cartStorageKey = `nr_cart_${table.qrToken}`;
 
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [dietFilter, setDietFilter] = useState<"all" | DietaryTag>("all");
@@ -182,11 +191,100 @@ export function TableOrderClient({
   const [sendingFeedback, setSendingFeedback] = useState(false);
 
   const tabEtagRef = useRef<string | null>(null);
+  const cartHydratedRef = useRef(false);
 
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
   );
+
+  // Restore saved cart for this table across accidental refreshes
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        const raw = window.sessionStorage.getItem(cartStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const restored: Record<string, CartEntry> = {};
+            for (const entry of Object.values(
+              parsed as Record<string, unknown>
+            )) {
+              if (!entry || typeof entry !== "object") continue;
+              const e = entry as Partial<CartEntry>;
+              const menuItemId = Number(e.menuItemId);
+              if (!Number.isInteger(menuItemId)) continue;
+              const item = itemsById.get(menuItemId);
+              if (!item) continue;
+
+              const rawQty = Number(e.quantity);
+              if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
+              const quantity = Math.min(
+                item.maxQuantity,
+                Math.max(item.minQuantity, Math.floor(rawQty))
+              );
+
+              let validVariantKey: string | null = null;
+              if (item.variants.length > 0) {
+                if (
+                  typeof e.variantKey !== "string" ||
+                  !item.variants.some((v) => v.key === e.variantKey)
+                ) {
+                  continue;
+                }
+                validVariantKey = e.variantKey;
+              }
+
+              const allowedMods = new Set(item.modifiers.map((m) => m.key));
+              const validModifierKeys = Array.isArray(e.modifierKeys)
+                ? [
+                    ...new Set(
+                      e.modifierKeys.filter(
+                        (k): k is string =>
+                          typeof k === "string" && allowedMods.has(k)
+                      )
+                    ),
+                  ].sort()
+                : [];
+
+              const key = cartLineKey(
+                item.id,
+                validVariantKey,
+                validModifierKeys
+              );
+              restored[key] = {
+                menuItemId: item.id,
+                variantKey: validVariantKey,
+                modifierKeys: validModifierKeys,
+                quantity,
+              };
+            }
+            if (Object.keys(restored).length > 0) {
+              setCart(restored);
+            }
+          }
+        }
+      } catch {
+        // ignore storage/parse errors
+      } finally {
+        cartHydratedRef.current = true;
+      }
+    });
+  }, [cartStorageKey, itemsById]);
+
+  // Persist cart changes for this table session (clears automatically when empty)
+  useEffect(() => {
+    if (!cartHydratedRef.current) return;
+    try {
+      if (Object.keys(cart).length === 0) {
+        window.sessionStorage.removeItem(cartStorageKey);
+      } else {
+        window.sessionStorage.setItem(cartStorageKey, JSON.stringify(cart));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [cart, cartStorageKey]);
 
   // Restore saved PIN for this table session
   useEffect(() => {
@@ -321,7 +419,8 @@ export function TableOrderClient({
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
-      const catOk = category === "all" || item.category === category;
+      const catOk =
+        category === "all" || normalizeCategory(item.category) === category;
       const dietOk =
         dietFilter === "all" || item.dietaryTags.includes(dietFilter);
       if (!catOk || !dietOk) return false;

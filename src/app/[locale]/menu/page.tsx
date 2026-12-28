@@ -74,7 +74,8 @@ export default async function MenuPage({
     starters: [],
     mains: [],
     desserts: [],
-    drinks: [],
+    non_alcohol_drinks: [],
+    alcohol_drinks: [],
   };
 
   for (const item of items) {
@@ -133,12 +134,38 @@ export default async function MenuPage({
           </div>
         </section>
 
-        {/* 2. Full menu courses */}
+        {/* 2. Quick-jump category bar */}
+        {groups.length > 1 && (
+          <nav
+            aria-label="Menu categories"
+            className="sticky top-20 z-30 border-y border-champagne/15 bg-noir/95 backdrop-blur-md"
+          >
+            <div className="mx-auto flex max-w-6xl items-center gap-2 overflow-x-auto px-4 py-3 sm:justify-center sm:px-6 lg:px-8">
+              {groups.map((group) => (
+                <a
+                  key={group.key}
+                  href={`#cat-${group.key}`}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-[6px] border border-champagne/25 bg-noir-2/80 px-4 py-2 text-xs uppercase tracking-[0.16em] text-ivory/85 transition-colors hover:border-champagne hover:bg-champagne/15 hover:text-champagne-light"
+                >
+                  <span>{tCat(group.key)}</span>
+                  <span className="text-[11px] text-champagne/80">
+                    {group.items.length}
+                  </span>
+                </a>
+              ))}
+            </div>
+          </nav>
+        )}
+
+        {/* 3. Full menu courses */}
         {groups.map((group, idx) => {
           const isLast = idx === groups.length - 1;
           return (
             <Fragment key={group.key}>
-              <section className="relative bg-noir py-24 sm:py-32">
+              <section
+                id={`cat-${group.key}`}
+                className="relative scroll-mt-36 bg-noir py-24 sm:py-32"
+              >
                 <GridLines />
 
                 <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -186,6 +213,8 @@ export default async function MenuPage({
                               <img
                                 src={item.imageUrl}
                                 alt={name}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-24 w-24 shrink-0 rounded-[6px] border border-champagne/20 object-cover sm:h-28 sm:w-28"
                               />
                             )}

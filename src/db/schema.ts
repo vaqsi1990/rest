@@ -42,7 +42,8 @@ export const MENU_CATEGORIES = [
   "starters",
   "mains",
   "desserts",
-  "drinks",
+  "non_alcohol_drinks",
+  "alcohol_drinks",
 ] as const;
 export type MenuCategory = (typeof MENU_CATEGORIES)[number];
 
@@ -65,7 +66,7 @@ export const ORDER_STATUSES = [
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const STAFF_ROLES = ["admin", "kitchen", "server"] as const;
+export const STAFF_ROLES = ["admin", "kitchen", "waiter", "server"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const menuItems = pgTable("menu_items", {
@@ -162,6 +163,33 @@ export const reservationItems = pgTable(
   (t) => [index("idx_reservation_items_res_id").on(t.reservationId)]
 );
 
+export const waiterAccounts = pgTable("waiter_accounts", {
+  id: serial("id").primaryKey(),
+  username: varchar("username", { length: 60 }).notNull().unique(),
+  fullName: varchar("full_name", { length: 80 }).notNull(),
+  passwordHash: text("password_hash").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const waiterActivity = pgTable(
+  "waiter_activity",
+  {
+    id: serial("id").primaryKey(),
+    waiterId: integer("waiter_id").references(() => waiterAccounts.id, {
+      onDelete: "set null",
+    }),
+    waiterName: varchar("waiter_name", { length: 80 }).notNull(),
+    actionType: varchar("action_type", { length: 40 }).notNull(),
+    tableCode: varchar("table_code", { length: 30 }),
+    reference: varchar("reference", { length: 64 }),
+    details: text("details"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("idx_waiter_activity_waiter_created").on(t.waiterId, t.createdAt)]
+);
+
 export const restaurantTables = pgTable("restaurant_tables", {
   id: serial("id").primaryKey(),
   code: varchar("code", { length: 30 }).notNull().unique(),
@@ -169,6 +197,7 @@ export const restaurantTables = pgTable("restaurant_tables", {
   seats: integer("seats").default(4).notNull(),
   qrToken: varchar("qr_token", { length: 64 }).notNull().unique(),
   tablePin: varchar("table_pin", { length: 12 }),
+  internalNote: text("internal_note"),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -204,6 +233,11 @@ export const tableOrders = pgTable(
       .notNull(),
     paymentMethod: varchar("payment_method", { length: 16 }),
     paidAt: timestamp("paid_at"),
+    paidByWaiterId: integer("paid_by_waiter_id").references(
+      () => waiterAccounts.id,
+      { onDelete: "set null" }
+    ),
+    paidByName: varchar("paid_by_name", { length: 80 }),
     acceptedAt: timestamp("accepted_at"),
     preparingAt: timestamp("preparing_at"),
     readyAt: timestamp("ready_at"),
@@ -211,6 +245,10 @@ export const tableOrders = pgTable(
     cancelledAt: timestamp("cancelled_at"),
     servedBy: varchar("served_by", { length: 80 }),
     servedByRole: varchar("served_by_role", { length: 24 }),
+    servedByWaiterId: integer("served_by_waiter_id").references(
+      () => waiterAccounts.id,
+      { onDelete: "set null" }
+    ),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
@@ -289,6 +327,17 @@ export const serviceRequests = pgTable(
     type: varchar("type", { length: 32 }).notNull(),
     note: text("note"),
     status: varchar("status", { length: 16 }).default("OPEN").notNull(),
+    assignedWaiterId: integer("assigned_waiter_id").references(
+      () => waiterAccounts.id,
+      { onDelete: "set null" }
+    ),
+    assignedWaiterName: varchar("assigned_waiter_name", { length: 80 }),
+    acceptedAt: timestamp("accepted_at"),
+    resolvedByWaiterId: integer("resolved_by_waiter_id").references(
+      () => waiterAccounts.id,
+      { onDelete: "set null" }
+    ),
+    resolvedByName: varchar("resolved_by_name", { length: 80 }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     resolvedAt: timestamp("resolved_at"),
   },
@@ -373,6 +422,9 @@ export const adminSessions = pgTable(
     staffName: varchar("staff_name", { length: 80 })
       .default("Administrator")
       .notNull(),
+    waiterId: integer("waiter_id").references(() => waiterAccounts.id, {
+      onDelete: "cascade",
+    }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     expiresAt: timestamp("expires_at").notNull(),
   },
@@ -406,3 +458,7 @@ export type RestaurantSettings = typeof restaurantSettings.$inferSelect;
 export type NewRestaurantSettings = typeof restaurantSettings.$inferInsert;
 export type AdminSession = typeof adminSessions.$inferSelect;
 export type NewAdminSession = typeof adminSessions.$inferInsert;
+export type WaiterAccount = typeof waiterAccounts.$inferSelect;
+export type NewWaiterAccount = typeof waiterAccounts.$inferInsert;
+export type WaiterActivity = typeof waiterActivity.$inferSelect;
+export type NewWaiterActivity = typeof waiterActivity.$inferInsert;

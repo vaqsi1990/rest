@@ -12,6 +12,7 @@ import {
   deleteAdminSession,
   getRawSettings,
   getValidAdminSession,
+  isWaiterAccountActive,
   type StaffSession,
 } from "./store";
 
@@ -19,6 +20,7 @@ export type { StaffSession };
 
 export const ADMIN_COOKIE_NAME = "nr_admin_session";
 export const KITCHEN_COOKIE_NAME = "nr_kitchen_session";
+export const WAITER_COOKIE_NAME = "nr_waiter_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
 export function getAdminPassword(): string {
@@ -79,14 +81,15 @@ export async function verifyKitchenPassword(input: string): Promise<boolean> {
 async function createSessionCookie(
   cookieName: string,
   role: StaffRole,
-  staffName: string
+  staffName: string,
+  waiterId: number | null = null
 ): Promise<void> {
   const rawToken = randomBytes(32).toString("hex");
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000);
   const cleanName = staffName.trim().slice(0, 80) || role.toUpperCase();
 
-  await createAdminSession(tokenHash, expiresAt, role, cleanName);
+  await createAdminSession(tokenHash, expiresAt, role, cleanName, waiterId);
 
   const cookieStore = await cookies();
   cookieStore.set(cookieName, rawToken, {
@@ -121,7 +124,10 @@ async function readSessionByCookie(
 export async function createAdminSessionCookie(
   staffName = "Administrator"
 ): Promise<void> {
-  await clearSessionCookie(KITCHEN_COOKIE_NAME);
+  await Promise.all([
+    clearSessionCookie(KITCHEN_COOKIE_NAME),
+    clearSessionCookie(WAITER_COOKIE_NAME),
+  ]);
   return createSessionCookie(ADMIN_COOKIE_NAME, "admin", staffName);
 }
 
@@ -132,12 +138,30 @@ export async function clearAdminSessionCookie(): Promise<void> {
 export async function createKitchenSessionCookie(
   staffName = "Kitchen Staff"
 ): Promise<void> {
-  await clearSessionCookie(ADMIN_COOKIE_NAME);
+  await Promise.all([
+    clearSessionCookie(ADMIN_COOKIE_NAME),
+    clearSessionCookie(WAITER_COOKIE_NAME),
+  ]);
   return createSessionCookie(KITCHEN_COOKIE_NAME, "kitchen", staffName);
 }
 
 export async function clearKitchenSessionCookie(): Promise<void> {
   return clearSessionCookie(KITCHEN_COOKIE_NAME);
+}
+
+export async function createWaiterSessionCookie(
+  waiterId: number,
+  staffName: string
+): Promise<void> {
+  await Promise.all([
+    clearSessionCookie(ADMIN_COOKIE_NAME),
+    clearSessionCookie(KITCHEN_COOKIE_NAME),
+  ]);
+  return createSessionCookie(WAITER_COOKIE_NAME, "waiter", staffName, waiterId);
+}
+
+export async function clearWaiterSessionCookie(): Promise<void> {
+  return clearSessionCookie(WAITER_COOKIE_NAME);
 }
 
 export async function getAdminSession(): Promise<StaffSession | null> {
@@ -150,8 +174,22 @@ export async function getKitchenSession(): Promise<StaffSession | null> {
   return kitchen?.role === "kitchen" ? kitchen : null;
 }
 
+export async function getWaiterSession(): Promise<StaffSession | null> {
+  const session = await readSessionByCookie(WAITER_COOKIE_NAME);
+  if (!session || session.role !== "waiter" || !session.waiterId) {
+    return null;
+  }
+  const active = await isWaiterAccountActive(session.waiterId);
+  if (!active) return null;
+  return session;
+}
+
 export async function getAnyStaffSession(): Promise<StaffSession | null> {
-  return (await getAdminSession()) ?? (await getKitchenSession());
+  return (
+    (await getAdminSession()) ??
+    (await getKitchenSession()) ??
+    (await getWaiterSession())
+  );
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
@@ -160,6 +198,10 @@ export async function isAdminAuthenticated(): Promise<boolean> {
 
 export async function isKitchenAuthenticated(): Promise<boolean> {
   return (await getKitchenSession()) !== null;
+}
+
+export async function isWaiterAuthenticated(): Promise<boolean> {
+  return (await getWaiterSession()) !== null;
 }
 
 export async function requireAdminApi(): Promise<NextResponse | null> {
@@ -172,6 +214,14 @@ export async function requireAdminApi(): Promise<NextResponse | null> {
 
 export async function requireKitchenApi(): Promise<NextResponse | null> {
   const ok = await isKitchenAuthenticated();
+  if (!ok) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
+export async function requireWaiterApi(): Promise<NextResponse | null> {
+  const ok = await isWaiterAuthenticated();
   if (!ok) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }

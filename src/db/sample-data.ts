@@ -7,7 +7,12 @@ import type {
 } from "@/lib/menu-helpers";
 import type { NewMenuItem } from "./schema";
 
-export type MenuCategory = "starters" | "mains" | "desserts" | "drinks";
+export type MenuCategory =
+  | "starters"
+  | "mains"
+  | "desserts"
+  | "non_alcohol_drinks"
+  | "alcohol_drinks";
 
 export type SampleMenuItem = Omit<NewMenuItem, "id" | "createdAt"> & {
   category: MenuCategory;
@@ -398,7 +403,7 @@ export const sampleMenuItems: SampleMenuItem[] = [
   },
   {
     slug: "saperavi-qvevri",
-    category: "drinks",
+    category: "alcohol_drinks",
     priceGel: "16.00",
     pricingUnit: "portion",
     minQuantity: 1,
@@ -447,7 +452,7 @@ export const sampleMenuItems: SampleMenuItem[] = [
   },
   {
     slug: "tarragon-lemonade",
-    category: "drinks",
+    category: "non_alcohol_drinks",
     priceGel: "8.50",
     pricingUnit: "portion",
     minQuantity: 1,

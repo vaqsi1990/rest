@@ -94,7 +94,8 @@
       "starters": "Для начала",
       "mains": "С очага",
       "desserts": "Сладкий финал",
-      "drinks": "Из бара"
+      "non_alcohol_drinks": "Освежающие напитки",
+      "alcohol_drinks": "Вино и крепкие напитки"
     }
   },
   "Dietary": {
@@ -113,7 +114,8 @@
     "starters": "Закуски",
     "mains": "Основные блюда",
     "desserts": "Десерты",
-    "drinks": "Напитки"
+    "non_alcohol_drinks": "Безалкогольные напитки",
+    "alcohol_drinks": "Алкогольные напитки"
   },
   "Testimonials": {
     "eyebrow": "Проверенные отзывы гостей",

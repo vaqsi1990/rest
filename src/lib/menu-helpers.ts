@@ -73,7 +73,13 @@ export type LocalizedMenuItem = {
   descriptionEn: string;
 };
 
-export const GROUP_ORDER = ["starters", "mains", "desserts", "drinks"] as const;
+export const GROUP_ORDER = [
+  "starters",
+  "mains",
+  "desserts",
+  "non_alcohol_drinks",
+  "alcohol_drinks",
+] as const;
 export type MenuGroupKey = (typeof GROUP_ORDER)[number];
 
 export function normalizeCategory(category: string): MenuGroupKey {
@@ -81,11 +87,34 @@ export function normalizeCategory(category: string): MenuGroupKey {
     category === "starters" ||
     category === "mains" ||
     category === "desserts" ||
-    category === "drinks"
+    category === "non_alcohol_drinks" ||
+    category === "alcohol_drinks"
   ) {
     return category;
   }
+  if (category === "drinks") {
+    return "non_alcohol_drinks";
+  }
   return "mains";
+}
+
+export function formatCategoryLabel(category: string): string {
+  switch (category) {
+    case "all":
+      return "All";
+    case "starters":
+      return "Starters";
+    case "mains":
+      return "Mains";
+    case "desserts":
+      return "Desserts";
+    case "non_alcohol_drinks":
+      return "Non-Alcoholic Drinks";
+    case "alcohol_drinks":
+      return "Alcoholic Drinks";
+    default:
+      return category;
+  }
 }
 
 export function normalizePricingUnit(raw: unknown): PricingUnit {

@@ -1,8 +1,13 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, scryptSync } from "node:crypto";
 import { config } from "dotenv";
 import { getDb, isDatabaseConfigured } from "./index";
 import { sampleMenuItems } from "./sample-data";
-import { menuItems, restaurantSettings, restaurantTables } from "./schema";
+import {
+  menuItems,
+  restaurantSettings,
+  restaurantTables,
+  waiterAccounts,
+} from "./schema";
 
 config({ path: ".env.local" });
 config();
@@ -43,6 +48,7 @@ async function seed() {
       .onConflictDoUpdate({
         target: menuItems.slug,
         set: {
+          category: item.category,
           nameKa: item.nameKa,
           nameRu: item.nameRu,
           nameEn: item.nameEn,
@@ -92,6 +98,26 @@ async function seed() {
   console.log(
     `Restaurant settings: ${
       insertedSettings.length > 0 ? "created default row" : "already exists"
+    }.`
+  );
+
+  const defaultWaiterPw = process.env.WAITER_PASSWORD?.trim() || "1234";
+  const waiterSalt = randomBytes(16).toString("hex");
+  const waiterHash = `scrypt:${waiterSalt}:${scryptSync(defaultWaiterPw, waiterSalt, 64).toString("hex")}`;
+  const insertedWaiter = await db
+    .insert(waiterAccounts)
+    .values({
+      username: "waiter",
+      fullName: "Default Waiter",
+      passwordHash: waiterHash,
+      isActive: true,
+    })
+    .onConflictDoNothing({ target: waiterAccounts.username })
+    .returning({ username: waiterAccounts.username });
+
+  console.log(
+    `Default waiter account: ${
+      insertedWaiter.length > 0 ? "created (username: waiter)" : "already exists"
     }.`
   );
   console.log("Seed complete.");

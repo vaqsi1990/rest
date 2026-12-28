@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatQuantityLabel } from "@/lib/menu-helpers";
+import { formatCategoryLabel, formatQuantityLabel } from "@/lib/menu-helpers";
 import { getOrderDelayInfo } from "@/lib/order-workflow";
 import type { StaffSession, TableOrderRecord } from "@/lib/store";
 
@@ -776,7 +776,7 @@ export function KitchenDisplay({
                         {item.nameEn}
                       </p>
                       <p className="text-[11px] uppercase tracking-wider text-ivory-dim">
-                        {item.category} · {item.station}
+                        {formatCategoryLabel(item.category)} · {item.station}
                       </p>
                     </div>
                     <button

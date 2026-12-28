@@ -8,7 +8,7 @@ export const ORDER_STATUSES = [
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const STAFF_ROLES = ["admin", "kitchen", "server"] as const;
+export const STAFF_ROLES = ["admin", "kitchen", "waiter", "server"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
@@ -59,7 +59,7 @@ export function canRolePerformTransition(
   }
 
   if (to === "SERVED") {
-    return role === "kitchen" || role === "server"
+    return role === "kitchen" || role === "waiter" || role === "server"
       ? { ok: true }
       : { ok: false, reason: "forbidden_role" };
   }

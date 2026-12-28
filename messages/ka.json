@@ -94,7 +94,8 @@
       "starters": "დასაწყისისთვის",
       "mains": "კერიდან",
       "desserts": "ტკბილი დასასრული",
-      "drinks": "ბარიდან"
+      "non_alcohol_drinks": "გამაგრილებელი სასმელები",
+      "alcohol_drinks": "ღვინო და სპირტიანი"
     }
   },
   "Dietary": {
@@ -113,7 +114,8 @@
     "starters": "სტარტერები",
     "mains": "ძირითადი კერძები",
     "desserts": "დესერტები",
-    "drinks": "სასმელები"
+    "non_alcohol_drinks": "უალკოჰოლო სასმელები",
+    "alcohol_drinks": "ალკოჰოლური სასმელები"
   },
   "Testimonials": {
     "eyebrow": "სტუმართა შეფასებები",

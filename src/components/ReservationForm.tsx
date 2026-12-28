@@ -7,6 +7,7 @@ import {
   cartLineKey,
   formatPrice,
   formatQuantityLabel,
+  normalizeCategory,
   pickLocalizedText,
   pickVariantLabel,
   type MenuItemModifier,
@@ -47,7 +48,14 @@ type SelectedEntry = {
 };
 
 const QUICK_PARTY_SIZES = ["2", "4", "6", "8"] as const;
-const MENU_FILTERS = ["all", "starters", "mains", "desserts", "drinks"] as const;
+const MENU_FILTERS = [
+  "all",
+  "starters",
+  "mains",
+  "desserts",
+  "non_alcohol_drinks",
+  "alcohol_drinks",
+] as const;
 type MenuFilter = (typeof MENU_FILTERS)[number];
 
 export function ReservationModal({
@@ -126,7 +134,9 @@ export function ReservationModal({
 
   const filteredMenuItems = useMemo(() => {
     if (menuFilter === "all") return menuItems;
-    return menuItems.filter((item) => item.category === menuFilter);
+    return menuItems.filter(
+      (item) => normalizeCategory(item.category) === menuFilter
+    );
   }, [menuItems, menuFilter]);
 
   const selectedSummary = useMemo(() => {

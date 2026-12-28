@@ -17,6 +17,8 @@ import {
   tableOrderItems,
   tableOrders,
   tableOrderStatusHistory,
+  waiterAccounts,
+  waiterActivity,
   type GuestReview,
   type MenuCategory,
   type MenuItem,
@@ -29,6 +31,8 @@ import {
   type TableOrder,
   type TableOrderItem,
   type TableOrderStatusHistory,
+  type WaiterAccount,
+  type WaiterActivity,
 } from "@/db/schema";
 import {
   computeServiceCharge,
@@ -58,6 +62,7 @@ export type StorageMode = "neon" | "local";
 export type StaffSession = {
   role: StaffRole;
   staffName: string;
+  waiterId?: number | null;
 };
 
 export type MenuItemRecord = {
@@ -149,6 +154,7 @@ export type TableRecord = {
   seats: number;
   qrToken: string;
   tablePin: string | null;
+  internalNote: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -159,6 +165,7 @@ export type TableInput = {
   name: string;
   seats: number;
   tablePin?: string | null;
+  internalNote?: string | null;
   isActive: boolean;
 };
 
@@ -233,6 +240,8 @@ export type TableOrderRecord = {
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod | null;
   paidAt: string | null;
+  paidByWaiterId: number | null;
+  paidByName: string | null;
   acceptedAt: string | null;
   preparingAt: string | null;
   readyAt: string | null;
@@ -240,6 +249,7 @@ export type TableOrderRecord = {
   cancelledAt: string | null;
   servedBy: string | null;
   servedByRole: string | null;
+  servedByWaiterId: number | null;
   items: TableOrderItemRecord[];
   history: OrderStatusHistoryRecord[];
   createdAt: string;
@@ -266,9 +276,48 @@ export type ServiceRequestRecord = {
   tableName: string;
   type: ServiceRequestType;
   note: string | null;
-  status: "OPEN" | "RESOLVED";
+  status: "OPEN" | "ACCEPTED" | "RESOLVED";
+  assignedWaiterId: number | null;
+  assignedWaiterName: string | null;
+  acceptedAt: string | null;
+  resolvedByWaiterId: number | null;
+  resolvedByName: string | null;
   createdAt: string;
   resolvedAt: string | null;
+};
+
+export type WaiterAccountRecord = {
+  id: number;
+  username: string;
+  fullName: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WaiterAccountWithHash = WaiterAccountRecord & {
+  passwordHash: string;
+};
+
+export type WaiterActionType =
+  | "ORDER_SERVED"
+  | "REQUEST_ACCEPTED"
+  | "REQUEST_RESOLVED"
+  | "PAYMENT_RECORDED"
+  | "TABLE_CLOSED"
+  | "RESERVATION_SEATED"
+  | "RESERVATION_COMPLETED"
+  | "TABLE_NOTE_UPDATED";
+
+export type WaiterActivityRecord = {
+  id: number;
+  waiterId: number | null;
+  waiterName: string;
+  actionType: WaiterActionType | string;
+  tableCode: string | null;
+  reference: string | null;
+  details: string | null;
+  createdAt: string;
 };
 
 export type GuestReviewRecord = {
@@ -453,10 +502,39 @@ export class CompletedOrderDeleteError extends Error {
   }
 }
 
+export class DuplicateWaiterUsernameError extends Error {
+  constructor(username: string) {
+    super(`A waiter account with username "${username}" already exists.`);
+    this.name = "DuplicateWaiterUsernameError";
+  }
+}
+
+export class AlreadyPaidError extends Error {
+  constructor(message = "Order is already paid.") {
+    super(message);
+    this.name = "AlreadyPaidError";
+  }
+}
+
+export class NoUnpaidOrdersError extends Error {
+  constructor() {
+    super("No unpaid orders remain for this table.");
+    this.name = "NoUnpaidOrdersError";
+  }
+}
+
+export class ServiceRequestConflictError extends Error {
+  constructor(message = "Request was already handled by another waiter.") {
+    super(message);
+    this.name = "ServiceRequestConflictError";
+  }
+}
+
 type LocalSessionEntry = {
   tokenHash: string;
   role: StaffRole;
   staffName: string;
+  waiterId?: number | null;
   createdAt: string;
   expiresAt: string;
 };
@@ -471,12 +549,16 @@ type LocalStoreData = {
   nextHistoryId: number;
   nextServiceRequestId: number;
   nextReviewId: number;
+  nextWaiterId: number;
+  nextWaiterActivityId: number;
   menuItems: MenuItemRecord[];
   reservations: ReservationRecord[];
   tables: TableRecord[];
   tableOrders: TableOrderRecord[];
   serviceRequests: ServiceRequestRecord[];
   guestReviews: GuestReviewRecord[];
+  waiterAccounts: WaiterAccountWithHash[];
+  waiterActivity: WaiterActivityRecord[];
   settings: RawSettingsRecord;
   adminSessions: LocalSessionEntry[];
 };
@@ -646,6 +728,7 @@ function createInitialLocalStore(): LocalStoreData {
     ...t,
     qrToken: generateQrToken(),
     tablePin: null,
+    internalNote: null,
     isActive: true,
     createdAt: ts,
     updatedAt: ts,
@@ -661,12 +744,16 @@ function createInitialLocalStore(): LocalStoreData {
     nextHistoryId: 1,
     nextServiceRequestId: 1,
     nextReviewId: 1,
+    nextWaiterId: 1,
+    nextWaiterActivityId: 1,
     menuItems: items,
     reservations: [],
     tables: defaultTables,
     tableOrders: [],
     serviceRequests: [],
     guestReviews: [],
+    waiterAccounts: [],
+    waiterActivity: [],
     settings: getDefaultRawSettings(),
     adminSessions: [],
   };
@@ -714,6 +801,12 @@ async function readLocalStore(): Promise<LocalStoreData> {
           : 1,
       nextReviewId:
         typeof parsed.nextReviewId === "number" ? parsed.nextReviewId : 1,
+      nextWaiterId:
+        typeof parsed.nextWaiterId === "number" ? parsed.nextWaiterId : 1,
+      nextWaiterActivityId:
+        typeof parsed.nextWaiterActivityId === "number"
+          ? parsed.nextWaiterActivityId
+          : 1,
       menuItems: Array.isArray(parsed.menuItems)
         ? parsed.menuItems.map((item) => ({
             ...item,
@@ -756,7 +849,11 @@ async function readLocalStore(): Promise<LocalStoreData> {
           })
         : [],
       tables: Array.isArray(parsed.tables)
-        ? parsed.tables.map((t) => ({ ...t, tablePin: t.tablePin ?? null }))
+        ? parsed.tables.map((t) => ({
+            ...t,
+            tablePin: t.tablePin ?? null,
+            internalNote: t.internalNote ?? null,
+          }))
         : initial.tables,
       tableOrders: Array.isArray(parsed.tableOrders)
         ? parsed.tableOrders.map((o) => {
@@ -794,6 +891,8 @@ async function readLocalStore(): Promise<LocalStoreData> {
                   ? o.paymentMethod
                   : null,
               paidAt: o.paidAt ?? null,
+              paidByWaiterId: o.paidByWaiterId ?? null,
+              paidByName: o.paidByName ?? null,
               acceptedAt: o.acceptedAt ?? null,
               preparingAt: o.preparingAt ?? null,
               readyAt: o.readyAt ?? null,
@@ -801,16 +900,30 @@ async function readLocalStore(): Promise<LocalStoreData> {
               cancelledAt: o.cancelledAt ?? null,
               servedBy: o.servedBy ?? null,
               servedByRole: o.servedByRole ?? null,
+              servedByWaiterId: o.servedByWaiterId ?? null,
               items,
               history,
             };
           })
         : [],
       serviceRequests: Array.isArray(parsed.serviceRequests)
-        ? parsed.serviceRequests
+        ? parsed.serviceRequests.map((r) => ({
+            ...r,
+            assignedWaiterId: r.assignedWaiterId ?? null,
+            assignedWaiterName: r.assignedWaiterName ?? null,
+            acceptedAt: r.acceptedAt ?? null,
+            resolvedByWaiterId: r.resolvedByWaiterId ?? null,
+            resolvedByName: r.resolvedByName ?? null,
+          }))
         : [],
       guestReviews: Array.isArray(parsed.guestReviews)
         ? parsed.guestReviews
+        : [],
+      waiterAccounts: Array.isArray(parsed.waiterAccounts)
+        ? parsed.waiterAccounts
+        : [],
+      waiterActivity: Array.isArray(parsed.waiterActivity)
+        ? parsed.waiterActivity
         : [],
       settings: parsed.settings
         ? { ...getDefaultRawSettings(), ...parsed.settings }
@@ -820,6 +933,7 @@ async function readLocalStore(): Promise<LocalStoreData> {
             ...s,
             role: s.role ?? "admin",
             staffName: s.staffName ?? "Administrator",
+            waiterId: s.waiterId ?? null,
           }))
         : [],
     };
@@ -918,6 +1032,7 @@ function serializeTable(row: RestaurantTable): TableRecord {
     seats: row.seats,
     qrToken: row.qrToken,
     tablePin: row.tablePin ?? null,
+    internalNote: row.internalNote ?? null,
     isActive: row.isActive,
     createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
     updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
@@ -992,6 +1107,8 @@ function serializeTableOrder(
         ? row.paymentMethod
         : null,
     paidAt: toIsoOrNull(row.paidAt),
+    paidByWaiterId: row.paidByWaiterId ?? null,
+    paidByName: row.paidByName ?? null,
     acceptedAt: toIsoOrNull(row.acceptedAt),
     preparingAt: toIsoOrNull(row.preparingAt),
     readyAt: toIsoOrNull(row.readyAt),
@@ -999,6 +1116,7 @@ function serializeTableOrder(
     cancelledAt: toIsoOrNull(row.cancelledAt),
     servedBy: row.servedBy ?? null,
     servedByRole: row.servedByRole ?? null,
+    servedByWaiterId: row.servedByWaiterId ?? null,
     items,
     history,
     createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
@@ -1007,6 +1125,12 @@ function serializeTableOrder(
 }
 
 function serializeServiceRequest(row: ServiceRequest): ServiceRequestRecord {
+  const status =
+    row.status === "RESOLVED"
+      ? "RESOLVED"
+      : row.status === "ACCEPTED"
+        ? "ACCEPTED"
+        : "OPEN";
   return {
     id: row.id,
     tableId: row.tableId ?? null,
@@ -1017,9 +1141,38 @@ function serializeServiceRequest(row: ServiceRequest): ServiceRequestRecord {
         ? row.type
         : "CALL_WAITER",
     note: row.note ?? null,
-    status: row.status === "RESOLVED" ? "RESOLVED" : "OPEN",
+    status,
+    assignedWaiterId: row.assignedWaiterId ?? null,
+    assignedWaiterName: row.assignedWaiterName ?? null,
+    acceptedAt: toIsoOrNull(row.acceptedAt),
+    resolvedByWaiterId: row.resolvedByWaiterId ?? null,
+    resolvedByName: row.resolvedByName ?? null,
     createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
     resolvedAt: toIsoOrNull(row.resolvedAt),
+  };
+}
+
+function serializeWaiterAccount(row: WaiterAccount): WaiterAccountRecord {
+  return {
+    id: row.id,
+    username: row.username,
+    fullName: row.fullName,
+    isActive: row.isActive,
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
+    updatedAt: toIsoOrNull(row.updatedAt) ?? nowIso(),
+  };
+}
+
+function serializeWaiterActivity(row: WaiterActivity): WaiterActivityRecord {
+  return {
+    id: row.id,
+    waiterId: row.waiterId ?? null,
+    waiterName: row.waiterName,
+    actionType: row.actionType,
+    tableCode: row.tableCode ?? null,
+    reference: row.reference ?? null,
+    details: row.details ?? null,
+    createdAt: toIsoOrNull(row.createdAt) ?? nowIso(),
   };
 }
 
@@ -1564,6 +1717,7 @@ export async function createTable(input: TableInput): Promise<TableRecord> {
       seats: input.seats,
       isActive: input.isActive,
       tablePin,
+      internalNote: null,
       qrToken,
       createdAt: ts,
       updatedAt: ts,
@@ -1960,6 +2114,8 @@ export async function createTableOrder(
       paymentStatus: "UNPAID",
       paymentMethod: null,
       paidAt: null,
+      paidByWaiterId: null,
+      paidByName: null,
       acceptedAt: null,
       preparingAt: null,
       readyAt: null,
@@ -1967,6 +2123,7 @@ export async function createTableOrder(
       cancelledAt: null,
       servedBy: null,
       servedByRole: null,
+      servedByWaiterId: null,
       items: savedItems,
       history: [hist],
       createdAt: ts,
@@ -2092,6 +2249,7 @@ export type TransitionOrderInput = {
   toStatus: OrderStatus;
   actorRole: StaffRole;
   actorName: string;
+  actorWaiterId?: number | null;
   expectedStatus?: OrderStatus;
   expectedVersion?: number;
   note?: string | null;
@@ -2141,7 +2299,7 @@ export async function transitionTableOrderStatus(
       }
 
       const ts = new Date();
-      const timestampPatch: Record<string, Date | string> = {
+      const timestampPatch: Record<string, Date | string | number | null> = {
         status: input.toStatus,
         updatedAt: ts,
       };
@@ -2152,6 +2310,7 @@ export async function transitionTableOrderStatus(
         timestampPatch.servedAt = ts;
         timestampPatch.servedBy = input.actorName;
         timestampPatch.servedByRole = input.actorRole;
+        timestampPatch.servedByWaiterId = input.actorWaiterId ?? null;
       }
       if (input.toStatus === "CANCELLED") timestampPatch.cancelledAt = ts;
 
@@ -2255,6 +2414,10 @@ export async function transitionTableOrderStatus(
         input.toStatus === "SERVED" ? input.actorName : current.servedBy,
       servedByRole:
         input.toStatus === "SERVED" ? input.actorRole : current.servedByRole,
+      servedByWaiterId:
+        input.toStatus === "SERVED"
+          ? input.actorWaiterId ?? null
+          : current.servedByWaiterId,
       history: [...current.history, hist],
       updatedAt: ts,
     };
@@ -2349,26 +2512,57 @@ export async function getServiceRequestsVersionTag(): Promise<string> {
       SELECT
         COUNT(*)::text AS cnt,
         COALESCE(MAX(created_at), to_timestamp(0))::text AS max_crt,
+        COALESCE(MAX(accepted_at), to_timestamp(0))::text AS max_acc,
         COALESCE(MAX(resolved_at), to_timestamp(0))::text AS max_res
       FROM service_requests
     `);
     const row = (result.rows?.[0] ?? null) as
-      | { cnt?: string; max_crt?: string; max_res?: string }
+      | { cnt?: string; max_crt?: string; max_acc?: string; max_res?: string }
       | null;
     const cnt = sanitizeEtagPart(String(row?.cnt ?? "0"));
     const maxCrt = sanitizeEtagPart(String(row?.max_crt ?? "0"));
+    const maxAcc = sanitizeEtagPart(String(row?.max_acc ?? "0"));
     const maxRes = sanitizeEtagPart(String(row?.max_res ?? "0"));
-    return `W/"calls-${cnt}-${maxCrt}-${maxRes}"`;
+    return `W/"calls-${cnt}-${maxCrt}-${maxAcc}-${maxRes}"`;
   }
 
   const local = await readLocalStore();
   let maxCrt = "";
+  let maxAcc = "";
   let maxRes = "";
   for (const r of local.serviceRequests) {
     if (r.createdAt > maxCrt) maxCrt = r.createdAt;
+    if (r.acceptedAt && r.acceptedAt > maxAcc) maxAcc = r.acceptedAt;
     if (r.resolvedAt && r.resolvedAt > maxRes) maxRes = r.resolvedAt;
   }
-  return `W/"calls-${local.serviceRequests.length}-${sanitizeEtagPart(maxCrt || "0")}-${sanitizeEtagPart(maxRes || "0")}"`;
+  return `W/"calls-${local.serviceRequests.length}-${sanitizeEtagPart(maxCrt || "0")}-${sanitizeEtagPart(maxAcc || "0")}-${sanitizeEtagPart(maxRes || "0")}"`;
+}
+
+export async function getWaiterBoardVersionTag(waiterId: number): Promise<string> {
+  const db = getDb();
+  if (db) {
+    const result = await db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at), to_timestamp(0))::text || ':' || COALESCE(SUM(version), 0)::text FROM table_orders) AS ord_sig,
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(created_at), to_timestamp(0))::text || ':' || COALESCE(MAX(accepted_at), to_timestamp(0))::text || ':' || COALESCE(MAX(resolved_at), to_timestamp(0))::text FROM service_requests) AS req_sig,
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at), to_timestamp(0))::text FROM reservations) AS res_sig,
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at), to_timestamp(0))::text FROM restaurant_tables) AS tbl_sig,
+        (SELECT COUNT(*)::text || ':' || COALESCE(MAX(created_at), to_timestamp(0))::text FROM waiter_activity WHERE waiter_id = ${waiterId}) AS act_sig
+    `);
+    const row = (result.rows?.[0] ?? null) as Record<string, string | undefined> | null;
+    const raw = [
+      row?.ord_sig ?? "0",
+      row?.req_sig ?? "0",
+      row?.res_sig ?? "0",
+      row?.tbl_sig ?? "0",
+      row?.act_sig ?? "0",
+    ].join("|");
+    return `W/"waiter-${waiterId}-${sanitizeEtagPart(raw)}"`;
+  }
+
+  const local = await readLocalStore();
+  const actCount = local.waiterActivity.filter((a) => a.waiterId === waiterId).length;
+  return `W/"waiter-${waiterId}-${local.tableOrders.length}-${local.serviceRequests.length}-${local.reservations.length}-${local.tables.length}-${actCount}"`;
 }
 
 export async function getTableTabVersionTag(tableId: number): Promise<string> {
@@ -2466,6 +2660,11 @@ export async function createServiceRequest(input: {
       type: input.type,
       note: input.note ?? null,
       status: "OPEN",
+      assignedWaiterId: null,
+      assignedWaiterName: null,
+      acceptedAt: null,
+      resolvedByWaiterId: null,
+      resolvedByName: null,
       createdAt: nowIso(),
       resolvedAt: null,
     };
@@ -2501,6 +2700,729 @@ export async function resolveServiceRequest(
     await writeLocalStore(local);
     return updated;
   });
+}
+
+export async function acceptServiceRequest(
+  id: number,
+  waiterId: number,
+  waiterName: string
+): Promise<ServiceRequestRecord | null> {
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(serviceRequests)
+        .where(eq(serviceRequests.id, id))
+        .for("update");
+      if (!current) return null;
+      if (current.status === "RESOLVED") {
+        throw new ServiceRequestConflictError("Request is already resolved.");
+      }
+      if (current.status === "ACCEPTED") {
+        throw new ServiceRequestConflictError(
+          `Already accepted by ${current.assignedWaiterName ?? "another waiter"}.`
+        );
+      }
+      const [updated] = await tx
+        .update(serviceRequests)
+        .set({
+          status: "ACCEPTED",
+          assignedWaiterId: waiterId,
+          assignedWaiterName: waiterName,
+          acceptedAt: new Date(),
+        })
+        .where(eq(serviceRequests.id, id))
+        .returning();
+      return serializeServiceRequest(updated);
+    });
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.serviceRequests.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    const current = local.serviceRequests[idx];
+    if (current.status === "RESOLVED") {
+      throw new ServiceRequestConflictError("Request is already resolved.");
+    }
+    if (current.status === "ACCEPTED") {
+      throw new ServiceRequestConflictError(
+        `Already accepted by ${current.assignedWaiterName ?? "another waiter"}.`
+      );
+    }
+    const updated: ServiceRequestRecord = {
+      ...current,
+      status: "ACCEPTED",
+      assignedWaiterId: waiterId,
+      assignedWaiterName: waiterName,
+      acceptedAt: nowIso(),
+    };
+    local.serviceRequests[idx] = updated;
+    await writeLocalStore(local);
+    return updated;
+  });
+}
+
+export async function resolveServiceRequestByWaiter(
+  id: number,
+  waiterId: number,
+  waiterName: string
+): Promise<ServiceRequestRecord | null> {
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(serviceRequests)
+        .where(eq(serviceRequests.id, id))
+        .for("update");
+      if (!current) return null;
+      if (current.status === "RESOLVED") {
+        throw new ServiceRequestConflictError("Request is already resolved.");
+      }
+      if (
+        current.status === "ACCEPTED" &&
+        current.assignedWaiterId &&
+        current.assignedWaiterId !== waiterId
+      ) {
+        throw new ServiceRequestConflictError(
+          `Assigned to ${current.assignedWaiterName ?? "another waiter"}.`
+        );
+      }
+      const ts = new Date();
+      const [updated] = await tx
+        .update(serviceRequests)
+        .set({
+          status: "RESOLVED",
+          assignedWaiterId: current.assignedWaiterId ?? waiterId,
+          assignedWaiterName: current.assignedWaiterName ?? waiterName,
+          acceptedAt: current.acceptedAt ?? ts,
+          resolvedByWaiterId: waiterId,
+          resolvedByName: waiterName,
+          resolvedAt: ts,
+        })
+        .where(eq(serviceRequests.id, id))
+        .returning();
+      return serializeServiceRequest(updated);
+    });
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.serviceRequests.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    const current = local.serviceRequests[idx];
+    if (current.status === "RESOLVED") {
+      throw new ServiceRequestConflictError("Request is already resolved.");
+    }
+    if (
+      current.status === "ACCEPTED" &&
+      current.assignedWaiterId &&
+      current.assignedWaiterId !== waiterId
+    ) {
+      throw new ServiceRequestConflictError(
+        `Assigned to ${current.assignedWaiterName ?? "another waiter"}.`
+      );
+    }
+    const ts = nowIso();
+    const updated: ServiceRequestRecord = {
+      ...current,
+      status: "RESOLVED",
+      assignedWaiterId: current.assignedWaiterId ?? waiterId,
+      assignedWaiterName: current.assignedWaiterName ?? waiterName,
+      acceptedAt: current.acceptedAt ?? ts,
+      resolvedByWaiterId: waiterId,
+      resolvedByName: waiterName,
+      resolvedAt: ts,
+    };
+    local.serviceRequests[idx] = updated;
+    await writeLocalStore(local);
+    return updated;
+  });
+}
+
+export async function markOrderPaidAtomic(
+  id: number,
+  paymentMethod: PaymentMethod,
+  actor: { waiterId?: number | null; actorName: string; actorRole: StaffRole }
+): Promise<TableOrderRecord | null> {
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(tableOrders)
+        .where(eq(tableOrders.id, id))
+        .for("update");
+      if (!current) return null;
+      if (normalizeOrderStatus(current.status) === "CANCELLED") {
+        throw new AlreadyPaidError("Cancelled orders cannot be paid.");
+      }
+      if (current.paymentStatus === "PAID") {
+        throw new AlreadyPaidError("This order has already been marked as PAID.");
+      }
+      const ts = new Date();
+      const [updated] = await tx
+        .update(tableOrders)
+        .set({
+          paymentStatus: "PAID",
+          paymentMethod,
+          paidAt: ts,
+          paidByWaiterId: actor.waiterId ?? null,
+          paidByName: actor.actorName,
+          version: current.version + 1,
+          updatedAt: ts,
+        })
+        .where(eq(tableOrders.id, id))
+        .returning();
+
+      await tx.insert(tableOrderStatusHistory).values({
+        orderId: id,
+        fromStatus: normalizeOrderStatus(current.status),
+        toStatus: normalizeOrderStatus(current.status),
+        changedByName: actor.actorName,
+        changedByRole: actor.actorRole,
+        note: `Physical payment recorded (${paymentMethod.toUpperCase()}) · ${current.totalGel} ₾`,
+      });
+
+      const [itemRows, historyRows] = await Promise.all([
+        tx
+          .select()
+          .from(tableOrderItems)
+          .where(eq(tableOrderItems.orderId, id))
+          .orderBy(asc(tableOrderItems.id)),
+        tx
+          .select()
+          .from(tableOrderStatusHistory)
+          .where(eq(tableOrderStatusHistory.orderId, id))
+          .orderBy(asc(tableOrderStatusHistory.id)),
+      ]);
+      return serializeTableOrder(
+        updated,
+        itemRows.map(serializeTableOrderItem),
+        historyRows.map(serializeHistory)
+      );
+    });
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.tableOrders.findIndex((o) => o.id === id);
+    if (idx === -1) return null;
+    const current = local.tableOrders[idx];
+    if (normalizeOrderStatus(current.status) === "CANCELLED") {
+      throw new AlreadyPaidError("Cancelled orders cannot be paid.");
+    }
+    if (current.paymentStatus === "PAID") {
+      throw new AlreadyPaidError("This order has already been marked as PAID.");
+    }
+    const ts = nowIso();
+    const hist: OrderStatusHistoryRecord = {
+      id: local.nextHistoryId++,
+      orderId: id,
+      fromStatus: current.status,
+      toStatus: current.status,
+      changedByName: actor.actorName,
+      changedByRole: actor.actorRole,
+      note: `Physical payment recorded (${paymentMethod.toUpperCase()}) · ${current.totalGel} ₾`,
+      createdAt: ts,
+    };
+    const updated: TableOrderRecord = {
+      ...current,
+      paymentStatus: "PAID",
+      paymentMethod,
+      paidAt: ts,
+      paidByWaiterId: actor.waiterId ?? null,
+      paidByName: actor.actorName,
+      version: current.version + 1,
+      history: [...current.history, hist],
+      updatedAt: ts,
+    };
+    local.tableOrders[idx] = updated;
+    await writeLocalStore(local);
+    return updated;
+  });
+}
+
+export async function closeTableTabAtomic(
+  tableId: number,
+  paymentMethod: PaymentMethod,
+  actor: { waiterId?: number | null; actorName: string; actorRole: StaffRole }
+): Promise<{ count: number; totalGel: string; tableCode: string | null }> {
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const unpaid = await tx
+        .select()
+        .from(tableOrders)
+        .where(
+          and(
+            eq(tableOrders.tableId, tableId),
+            eq(tableOrders.orderType, "DINE_IN"),
+            eq(tableOrders.paymentStatus, "UNPAID"),
+            ne(tableOrders.status, "CANCELLED")
+          )
+        )
+        .for("update");
+
+      if (unpaid.length === 0) {
+        throw new NoUnpaidOrdersError();
+      }
+
+      const ts = new Date();
+      const total = unpaid.reduce((acc, o) => acc + Number(o.totalGel), 0);
+      const ids = unpaid.map((o) => o.id);
+
+      await tx
+        .update(tableOrders)
+        .set({
+          paymentStatus: "PAID",
+          paymentMethod,
+          paidAt: ts,
+          paidByWaiterId: actor.waiterId ?? null,
+          paidByName: actor.actorName,
+          version: sql`${tableOrders.version} + 1`,
+          updatedAt: ts,
+        })
+        .where(inArray(tableOrders.id, ids));
+
+      await tx.insert(tableOrderStatusHistory).values(
+        unpaid.map((o) => ({
+          orderId: o.id,
+          fromStatus: normalizeOrderStatus(o.status),
+          toStatus: normalizeOrderStatus(o.status),
+          changedByName: actor.actorName,
+          changedByRole: actor.actorRole,
+          note: `Table tab closed (${paymentMethod.toUpperCase()}) · ${o.totalGel} ₾`,
+        }))
+      );
+
+      // Automatically resolve open bill requests for this table
+      await tx
+        .update(serviceRequests)
+        .set({
+          status: "RESOLVED",
+          resolvedByWaiterId: actor.waiterId ?? null,
+          resolvedByName: actor.actorName,
+          resolvedAt: ts,
+        })
+        .where(
+          and(
+            eq(serviceRequests.tableId, tableId),
+            inArray(serviceRequests.type, [
+              "REQUEST_BILL_CASH",
+              "REQUEST_BILL_CARD",
+            ]),
+            ne(serviceRequests.status, "RESOLVED")
+          )
+        );
+
+      return {
+        count: unpaid.length,
+        totalGel: total.toFixed(2),
+        tableCode: unpaid[0]?.tableCode ?? null,
+      };
+    });
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const unpaid = local.tableOrders.filter(
+      (o) =>
+        o.tableId === tableId &&
+        o.orderType === "DINE_IN" &&
+        o.paymentStatus === "UNPAID" &&
+        o.status !== "CANCELLED"
+    );
+    if (unpaid.length === 0) throw new NoUnpaidOrdersError();
+    const ts = nowIso();
+    const total = unpaid.reduce((acc, o) => acc + Number(o.totalGel), 0);
+    local.tableOrders = local.tableOrders.map((o) => {
+      if (
+        o.tableId === tableId &&
+        o.orderType === "DINE_IN" &&
+        o.paymentStatus === "UNPAID" &&
+        o.status !== "CANCELLED"
+      ) {
+        return {
+          ...o,
+          paymentStatus: "PAID",
+          paymentMethod,
+          paidAt: ts,
+          paidByWaiterId: actor.waiterId ?? null,
+          paidByName: actor.actorName,
+          version: o.version + 1,
+          updatedAt: ts,
+        };
+      }
+      return o;
+    });
+    local.serviceRequests = local.serviceRequests.map((r) => {
+      if (
+        r.tableId === tableId &&
+        (r.type === "REQUEST_BILL_CASH" || r.type === "REQUEST_BILL_CARD") &&
+        r.status !== "RESOLVED"
+      ) {
+        return {
+          ...r,
+          status: "RESOLVED",
+          resolvedByWaiterId: actor.waiterId ?? null,
+          resolvedByName: actor.actorName,
+          resolvedAt: ts,
+        };
+      }
+      return r;
+    });
+    await writeLocalStore(local);
+    return {
+      count: unpaid.length,
+      totalGel: total.toFixed(2),
+      tableCode: unpaid[0]?.tableCode ?? null,
+    };
+  });
+}
+
+export async function updateTableInternalNote(
+  tableId: number,
+  internalNote: string | null
+): Promise<TableRecord | null> {
+  const db = getDb();
+  if (db) {
+    const [updated] = await db
+      .update(restaurantTables)
+      .set({ internalNote, updatedAt: new Date() })
+      .where(eq(restaurantTables.id, tableId))
+      .returning();
+    return updated ? serializeTable(updated) : null;
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.tables.findIndex((t) => t.id === tableId);
+    if (idx === -1) return null;
+    const updated: TableRecord = {
+      ...local.tables[idx],
+      internalNote,
+      updatedAt: nowIso(),
+    };
+    local.tables[idx] = updated;
+    await writeLocalStore(local);
+    return updated;
+  });
+}
+
+export async function updateReservationStatusByWaiter(
+  id: number,
+  toStatus: "seated" | "completed"
+): Promise<ReservationRecord | null> {
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(reservations)
+        .where(eq(reservations.id, id))
+        .for("update");
+      if (!current) return null;
+      const from = current.status;
+      const allowed =
+        (toStatus === "seated" && (from === "pending" || from === "confirmed")) ||
+        (toStatus === "completed" && (from === "confirmed" || from === "seated"));
+      if (!allowed) {
+        throw new Error(`Cannot change reservation from ${from} to ${toStatus}.`);
+      }
+      const [updated] = await tx
+        .update(reservations)
+        .set({ status: toStatus, updatedAt: new Date() })
+        .where(eq(reservations.id, id))
+        .returning();
+      const itemRows = await tx
+        .select()
+        .from(reservationItems)
+        .where(eq(reservationItems.reservationId, id))
+        .orderBy(asc(reservationItems.id));
+      return serializeReservation(updated, itemRows.map(serializeReservationItem));
+    });
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.reservations.findIndex((r) => r.id === id);
+    if (idx === -1) return null;
+    const from = local.reservations[idx].status;
+    const allowed =
+      (toStatus === "seated" && (from === "pending" || from === "confirmed")) ||
+      (toStatus === "completed" && (from === "confirmed" || from === "seated"));
+    if (!allowed) {
+      throw new Error(`Cannot change reservation from ${from} to ${toStatus}.`);
+    }
+    const updated: ReservationRecord = {
+      ...local.reservations[idx],
+      status: toStatus,
+      updatedAt: nowIso(),
+    };
+    local.reservations[idx] = updated;
+    await writeLocalStore(local);
+    return updated;
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/*                       Waiter Accounts & Activity Log                       */
+/* -------------------------------------------------------------------------- */
+
+export async function listWaiterAccounts(): Promise<WaiterAccountRecord[]> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select()
+      .from(waiterAccounts)
+      .orderBy(asc(waiterAccounts.username));
+    return rows.map(serializeWaiterAccount);
+  }
+  const local = await readLocalStore();
+  return [...local.waiterAccounts]
+    .sort((a, b) => a.username.localeCompare(b.username))
+    .map(({ passwordHash: _ignored, ...rest }) => {
+      void _ignored;
+      return rest;
+    });
+}
+
+export async function getWaiterAccountByUsername(
+  username: string
+): Promise<WaiterAccountWithHash | null> {
+  const clean = username.trim().toLowerCase();
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select()
+      .from(waiterAccounts)
+      .where(eq(waiterAccounts.username, clean))
+      .limit(1);
+    if (!rows[0]) return null;
+    return {
+      ...serializeWaiterAccount(rows[0]),
+      passwordHash: rows[0].passwordHash,
+    };
+  }
+  const local = await readLocalStore();
+  return local.waiterAccounts.find((w) => w.username === clean) ?? null;
+}
+
+export async function isWaiterAccountActive(id: number): Promise<boolean> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select({ isActive: waiterAccounts.isActive })
+      .from(waiterAccounts)
+      .where(eq(waiterAccounts.id, id))
+      .limit(1);
+    return Boolean(rows[0]?.isActive);
+  }
+  const local = await readLocalStore();
+  const found = local.waiterAccounts.find((w) => w.id === id);
+  return Boolean(found?.isActive);
+}
+
+export async function createWaiterAccount(input: {
+  username: string;
+  fullName: string;
+  passwordHash: string;
+  isActive?: boolean;
+}): Promise<WaiterAccountRecord> {
+  const username = input.username.trim().toLowerCase();
+  const fullName = input.fullName.trim().slice(0, 80);
+  const isActive = input.isActive ?? true;
+
+  const db = getDb();
+  if (db) {
+    try {
+      const [created] = await db
+        .insert(waiterAccounts)
+        .values({ username, fullName, passwordHash: input.passwordHash, isActive })
+        .returning();
+      return serializeWaiterAccount(created);
+    } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        throw new DuplicateWaiterUsernameError(username);
+      }
+      throw error;
+    }
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    if (local.waiterAccounts.some((w) => w.username === username)) {
+      throw new DuplicateWaiterUsernameError(username);
+    }
+    const ts = nowIso();
+    const record: WaiterAccountWithHash = {
+      id: local.nextWaiterId++,
+      username,
+      fullName,
+      passwordHash: input.passwordHash,
+      isActive,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    local.waiterAccounts.push(record);
+    await writeLocalStore(local);
+    const { passwordHash: _ignored, ...pub } = record;
+    void _ignored;
+    return pub;
+  });
+}
+
+export async function updateWaiterAccount(
+  id: number,
+  input: { fullName?: string; passwordHash?: string; isActive?: boolean }
+): Promise<WaiterAccountRecord | null> {
+  const db = getDb();
+  if (db) {
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (input.fullName !== undefined) patch.fullName = input.fullName.trim().slice(0, 80);
+    if (input.passwordHash !== undefined) patch.passwordHash = input.passwordHash;
+    if (input.isActive !== undefined) patch.isActive = input.isActive;
+
+    const [updated] = await db
+      .update(waiterAccounts)
+      .set(patch)
+      .where(eq(waiterAccounts.id, id))
+      .returning();
+    if (!updated) return null;
+    if (input.isActive === false || input.passwordHash !== undefined) {
+      await deleteSessionsByWaiterId(id);
+    }
+    return serializeWaiterAccount(updated);
+  }
+
+  const updated = await withLocalLock(async () => {
+    const local = await readLocalStore();
+    const idx = local.waiterAccounts.findIndex((w) => w.id === id);
+    if (idx === -1) return null;
+    const next: WaiterAccountWithHash = {
+      ...local.waiterAccounts[idx],
+      ...(input.fullName !== undefined ? { fullName: input.fullName.trim().slice(0, 80) } : {}),
+      ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      updatedAt: nowIso(),
+    };
+    local.waiterAccounts[idx] = next;
+    await writeLocalStore(local);
+    const { passwordHash: _ignored, ...pub } = next;
+    void _ignored;
+    return pub;
+  });
+  if (updated && (input.isActive === false || input.passwordHash !== undefined)) {
+    await deleteSessionsByWaiterId(id);
+  }
+  return updated;
+}
+
+export async function deleteWaiterAccount(id: number): Promise<boolean> {
+  const db = getDb();
+  if (db) {
+    const deleted = await db
+      .delete(waiterAccounts)
+      .where(eq(waiterAccounts.id, id))
+      .returning({ id: waiterAccounts.id });
+    return deleted.length > 0;
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const prev = local.waiterAccounts.length;
+    local.waiterAccounts = local.waiterAccounts.filter((w) => w.id !== id);
+    local.adminSessions = local.adminSessions.filter((s) => s.waiterId !== id);
+    if (local.waiterAccounts.length === prev) return false;
+    await writeLocalStore(local);
+    return true;
+  });
+}
+
+export async function deleteSessionsByWaiterId(waiterId: number): Promise<void> {
+  const db = getDb();
+  if (db) {
+    await db.delete(adminSessions).where(eq(adminSessions.waiterId, waiterId));
+    return;
+  }
+
+  await withLocalLock(async () => {
+    const local = await readLocalStore();
+    local.adminSessions = local.adminSessions.filter((s) => s.waiterId !== waiterId);
+    await writeLocalStore(local);
+  });
+}
+
+export async function logWaiterActivity(input: {
+  waiterId: number | null;
+  waiterName: string;
+  actionType: WaiterActionType;
+  tableCode?: string | null;
+  reference?: string | null;
+  details?: string | null;
+}): Promise<WaiterActivityRecord> {
+  const db = getDb();
+  if (db) {
+    const [created] = await db
+      .insert(waiterActivity)
+      .values({
+        waiterId: input.waiterId,
+        waiterName: input.waiterName.slice(0, 80),
+        actionType: input.actionType,
+        tableCode: input.tableCode?.slice(0, 30) ?? null,
+        reference: input.reference?.slice(0, 64) ?? null,
+        details: input.details?.slice(0, 500) ?? null,
+      })
+      .returning();
+    return serializeWaiterActivity(created);
+  }
+
+  return withLocalLock(async () => {
+    const local = await readLocalStore();
+    const created: WaiterActivityRecord = {
+      id: local.nextWaiterActivityId++,
+      waiterId: input.waiterId,
+      waiterName: input.waiterName.slice(0, 80),
+      actionType: input.actionType,
+      tableCode: input.tableCode?.slice(0, 30) ?? null,
+      reference: input.reference?.slice(0, 64) ?? null,
+      details: input.details?.slice(0, 500) ?? null,
+      createdAt: nowIso(),
+    };
+    local.waiterActivity.unshift(created);
+    if (local.waiterActivity.length > 500) {
+      local.waiterActivity = local.waiterActivity.slice(0, 500);
+    }
+    await writeLocalStore(local);
+    return created;
+  });
+}
+
+export async function listWaiterActivity(
+  waiterId: number | null,
+  limit = 100
+): Promise<WaiterActivityRecord[]> {
+  const safeLimit = Math.max(1, Math.min(200, limit));
+  const db = getDb();
+  if (db) {
+    const base = db
+      .select()
+      .from(waiterActivity)
+      .orderBy(desc(waiterActivity.createdAt), desc(waiterActivity.id));
+    const rows =
+      waiterId !== null
+        ? await base.where(eq(waiterActivity.waiterId, waiterId)).limit(safeLimit)
+        : await base.limit(safeLimit);
+    return rows.map(serializeWaiterActivity);
+  }
+
+  const local = await readLocalStore();
+  return [...local.waiterActivity]
+    .filter((a) => (waiterId !== null ? a.waiterId === waiterId : true))
+    .slice(0, safeLimit);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2725,7 +3647,8 @@ export async function createAdminSession(
   tokenHash: string,
   expiresAt: Date,
   role: StaffRole = "admin",
-  staffName = "Administrator"
+  staffName = "Administrator",
+  waiterId: number | null = null
 ): Promise<void> {
   const db = getDb();
   if (db) {
@@ -2736,6 +3659,7 @@ export async function createAdminSession(
       tokenHash,
       role,
       staffName,
+      waiterId,
       expiresAt,
     });
     return;
@@ -2751,6 +3675,7 @@ export async function createAdminSession(
       tokenHash,
       role,
       staffName,
+      waiterId,
       createdAt: nowIso(),
       expiresAt: expiresAt.toISOString(),
     });
@@ -2767,6 +3692,7 @@ export async function getValidAdminSession(
       .select({
         role: adminSessions.role,
         staffName: adminSessions.staffName,
+        waiterId: adminSessions.waiterId,
       })
       .from(adminSessions)
       .where(
@@ -2780,8 +3706,14 @@ export async function getValidAdminSession(
     if (!rows[0]) return null;
     const rawRole = rows[0].role;
     const role: StaffRole =
-      rawRole === "kitchen" || rawRole === "server" ? rawRole : "admin";
-    return { role, staffName: rows[0].staffName || role.toUpperCase() };
+      rawRole === "kitchen" || rawRole === "waiter" || rawRole === "server"
+        ? rawRole
+        : "admin";
+    return {
+      role,
+      staffName: rows[0].staffName || role.toUpperCase(),
+      waiterId: rows[0].waiterId ?? null,
+    };
   }
 
   const local = await readLocalStore();
@@ -2794,6 +3726,7 @@ export async function getValidAdminSession(
   return {
     role: match.role ?? "admin",
     staffName: match.staffName ?? "Administrator",
+    waiterId: match.waiterId ?? null,
   };
 }
 

@@ -15,7 +15,7 @@ export function ServiceRequestsBar({
   requests: ServiceRequestRecord[];
   onResolve: (id: number) => void;
 }) {
-  const open = requests.filter((r) => r.status === "OPEN");
+  const open = requests.filter((r) => r.status !== "RESOLVED");
   if (open.length === 0) return null;
 
   return (
@@ -36,6 +36,11 @@ export function ServiceRequestsBar({
               <p className="text-xs text-amber-200">
                 {LABELS[req.type] ?? req.type}
               </p>
+              {req.status === "ACCEPTED" && req.assignedWaiterName && (
+                <p className="mt-0.5 text-[11px] text-emerald-200/90">
+                  Accepted by {req.assignedWaiterName}
+                </p>
+              )}
             </div>
             <button
               type="button"
