@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   integer,
   jsonb,
   numeric,
@@ -105,49 +106,61 @@ export const menuItems = pgTable("menu_items", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const reservations = pgTable("reservations", {
-  id: serial("id").primaryKey(),
-  guestName: varchar("guest_name", { length: 120 }).notNull(),
-  email: varchar("email", { length: 160 }).notNull(),
-  phone: varchar("phone", { length: 40 }).notNull(),
-  guests: integer("guests").notNull(),
-  reservationDate: varchar("reservation_date", { length: 30 }).notNull(),
-  notes: text("notes"),
-  locale: varchar("locale", { length: 5 }).default("ka").notNull(),
-  status: varchar("status", { length: 24 }).default("pending").notNull(),
-  tableNumber: varchar("table_number", { length: 30 }),
-  internalNotes: text("internal_notes"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+export const reservations = pgTable(
+  "reservations",
+  {
+    id: serial("id").primaryKey(),
+    guestName: varchar("guest_name", { length: 120 }).notNull(),
+    email: varchar("email", { length: 160 }).notNull(),
+    phone: varchar("phone", { length: 40 }).notNull(),
+    guests: integer("guests").notNull(),
+    reservationDate: varchar("reservation_date", { length: 30 }).notNull(),
+    notes: text("notes"),
+    locale: varchar("locale", { length: 5 }).default("ka").notNull(),
+    status: varchar("status", { length: 24 }).default("pending").notNull(),
+    tableNumber: varchar("table_number", { length: 30 }),
+    internalNotes: text("internal_notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_reservations_status_date").on(t.status, t.reservationDate),
+    index("idx_reservations_date_status").on(t.reservationDate, t.status),
+    index("idx_reservations_created_at").on(t.createdAt),
+  ]
+);
 
-export const reservationItems = pgTable("reservation_items", {
-  id: serial("id").primaryKey(),
-  reservationId: integer("reservation_id")
-    .notNull()
-    .references(() => reservations.id, { onDelete: "cascade" }),
-  menuItemId: integer("menu_item_id").references(() => menuItems.id, {
-    onDelete: "set null",
-  }),
-  slug: varchar("slug", { length: 120 }).notNull(),
-  itemNameEn: text("item_name_en").notNull(),
-  itemNameKa: text("item_name_ka").notNull(),
-  itemNameRu: text("item_name_ru").notNull(),
-  variantKey: varchar("variant_key", { length: 64 }),
-  variantLabelEn: varchar("variant_label_en", { length: 80 }),
-  variantLabelKa: varchar("variant_label_ka", { length: 80 }),
-  variantLabelRu: varchar("variant_label_ru", { length: 80 }),
-  pricingUnit: varchar("pricing_unit", { length: 16 })
-    .default("portion")
-    .notNull(),
-  selectedModifiers: jsonb("selected_modifiers")
-    .$type<SelectedOrderModifier[]>()
-    .default([])
-    .notNull(),
-  unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
-  quantity: integer("quantity").default(1).notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+export const reservationItems = pgTable(
+  "reservation_items",
+  {
+    id: serial("id").primaryKey(),
+    reservationId: integer("reservation_id")
+      .notNull()
+      .references(() => reservations.id, { onDelete: "cascade" }),
+    menuItemId: integer("menu_item_id").references(() => menuItems.id, {
+      onDelete: "set null",
+    }),
+    slug: varchar("slug", { length: 120 }).notNull(),
+    itemNameEn: text("item_name_en").notNull(),
+    itemNameKa: text("item_name_ka").notNull(),
+    itemNameRu: text("item_name_ru").notNull(),
+    variantKey: varchar("variant_key", { length: 64 }),
+    variantLabelEn: varchar("variant_label_en", { length: 80 }),
+    variantLabelKa: varchar("variant_label_ka", { length: 80 }),
+    variantLabelRu: varchar("variant_label_ru", { length: 80 }),
+    pricingUnit: varchar("pricing_unit", { length: 16 })
+      .default("portion")
+      .notNull(),
+    selectedModifiers: jsonb("selected_modifiers")
+      .$type<SelectedOrderModifier[]>()
+      .default([])
+      .notNull(),
+    unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
+    quantity: integer("quantity").default(1).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("idx_reservation_items_res_id").on(t.reservationId)]
+);
 
 export const restaurantTables = pgTable("restaurant_tables", {
   id: serial("id").primaryKey(),
@@ -161,113 +174,162 @@ export const restaurantTables = pgTable("restaurant_tables", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const tableOrders = pgTable("table_orders", {
-  id: serial("id").primaryKey(),
-  orderNumber: varchar("order_number", { length: 24 }).notNull().unique(),
-  orderType: varchar("order_type", { length: 16 }).default("DINE_IN").notNull(),
-  tableId: integer("table_id").references(() => restaurantTables.id, {
-    onDelete: "set null",
-  }),
-  tableCode: varchar("table_code", { length: 30 }).notNull(),
-  tableName: varchar("table_name", { length: 80 }).notNull(),
-  guestName: varchar("guest_name", { length: 120 }),
-  guestPhone: varchar("guest_phone", { length: 40 }),
-  notes: text("notes"),
-  locale: varchar("locale", { length: 5 }).default("ka").notNull(),
-  status: varchar("status", { length: 24 }).default("NEW").notNull(),
-  version: integer("version").default(1).notNull(),
-  subtotalGel: numeric("subtotal_gel", { precision: 10, scale: 2 })
-    .default("0.00")
-    .notNull(),
-  serviceChargePercent: integer("service_charge_percent").default(0).notNull(),
-  serviceChargeGel: numeric("service_charge_gel", { precision: 10, scale: 2 })
-    .default("0.00")
-    .notNull(),
-  totalGel: numeric("total_gel", { precision: 10, scale: 2 }).notNull(),
-  paymentStatus: varchar("payment_status", { length: 16 })
-    .default("UNPAID")
-    .notNull(),
-  paymentMethod: varchar("payment_method", { length: 16 }),
-  paidAt: timestamp("paid_at"),
-  acceptedAt: timestamp("accepted_at"),
-  preparingAt: timestamp("preparing_at"),
-  readyAt: timestamp("ready_at"),
-  servedAt: timestamp("served_at"),
-  cancelledAt: timestamp("cancelled_at"),
-  servedBy: varchar("served_by", { length: 80 }),
-  servedByRole: varchar("served_by_role", { length: 24 }),
+export const tableOrders = pgTable(
+  "table_orders",
+  {
+    id: serial("id").primaryKey(),
+    orderNumber: varchar("order_number", { length: 24 }).notNull().unique(),
+    orderType: varchar("order_type", { length: 16 }).default("DINE_IN").notNull(),
+    tableId: integer("table_id").references(() => restaurantTables.id, {
+      onDelete: "set null",
+    }),
+    tableCode: varchar("table_code", { length: 30 }).notNull(),
+    tableName: varchar("table_name", { length: 80 }).notNull(),
+    guestName: varchar("guest_name", { length: 120 }),
+    guestPhone: varchar("guest_phone", { length: 40 }),
+    notes: text("notes"),
+    locale: varchar("locale", { length: 5 }).default("ka").notNull(),
+    status: varchar("status", { length: 24 }).default("NEW").notNull(),
+    version: integer("version").default(1).notNull(),
+    subtotalGel: numeric("subtotal_gel", { precision: 10, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    serviceChargePercent: integer("service_charge_percent").default(0).notNull(),
+    serviceChargeGel: numeric("service_charge_gel", { precision: 10, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    totalGel: numeric("total_gel", { precision: 10, scale: 2 }).notNull(),
+    paymentStatus: varchar("payment_status", { length: 16 })
+      .default("UNPAID")
+      .notNull(),
+    paymentMethod: varchar("payment_method", { length: 16 }),
+    paidAt: timestamp("paid_at"),
+    acceptedAt: timestamp("accepted_at"),
+    preparingAt: timestamp("preparing_at"),
+    readyAt: timestamp("ready_at"),
+    servedAt: timestamp("served_at"),
+    cancelledAt: timestamp("cancelled_at"),
+    servedBy: varchar("served_by", { length: 80 }),
+    servedByRole: varchar("served_by_role", { length: 24 }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_table_orders_table_unpaid").on(
+      t.tableId,
+      t.paymentStatus,
+      t.status,
+      t.createdAt
+    ),
+    index("idx_table_orders_created_at").on(t.createdAt),
+    index("idx_table_orders_updated_at").on(t.updatedAt),
+    index("idx_table_orders_status").on(t.status),
+  ]
+);
+
+export const tableOrderItems = pgTable(
+  "table_order_items",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => tableOrders.id, { onDelete: "cascade" }),
+    menuItemId: integer("menu_item_id").references(() => menuItems.id, {
+      onDelete: "set null",
+    }),
+    slug: varchar("slug", { length: 120 }).notNull(),
+    itemNameEn: text("item_name_en").notNull(),
+    itemNameKa: text("item_name_ka").notNull(),
+    itemNameRu: text("item_name_ru").notNull(),
+    variantKey: varchar("variant_key", { length: 64 }),
+    variantLabelEn: varchar("variant_label_en", { length: 80 }),
+    variantLabelKa: varchar("variant_label_ka", { length: 80 }),
+    variantLabelRu: varchar("variant_label_ru", { length: 80 }),
+    pricingUnit: varchar("pricing_unit", { length: 16 })
+      .default("portion")
+      .notNull(),
+    selectedModifiers: jsonb("selected_modifiers")
+      .$type<SelectedOrderModifier[]>()
+      .default([])
+      .notNull(),
+    station: varchar("station", { length: 16 }).default("kitchen").notNull(),
+    unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
+    quantity: integer("quantity").default(1).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("idx_table_order_items_order_id").on(t.orderId)]
+);
+
+export const tableOrderStatusHistory = pgTable(
+  "table_order_status_history",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => tableOrders.id, { onDelete: "cascade" }),
+    fromStatus: varchar("from_status", { length: 24 }),
+    toStatus: varchar("to_status", { length: 24 }).notNull(),
+    changedByName: varchar("changed_by_name", { length: 80 }).notNull(),
+    changedByRole: varchar("changed_by_role", { length: 24 }).notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("idx_table_order_history_order_id").on(t.orderId)]
+);
+
+export const serviceRequests = pgTable(
+  "service_requests",
+  {
+    id: serial("id").primaryKey(),
+    tableId: integer("table_id").references(() => restaurantTables.id, {
+      onDelete: "set null",
+    }),
+    tableCode: varchar("table_code", { length: 30 }).notNull(),
+    tableName: varchar("table_name", { length: 80 }).notNull(),
+    type: varchar("type", { length: 32 }).notNull(),
+    note: text("note"),
+    status: varchar("status", { length: 16 }).default("OPEN").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at"),
+  },
+  (t) => [index("idx_service_requests_status_created").on(t.status, t.createdAt)]
+);
+
+export const guestReviews = pgTable(
+  "guest_reviews",
+  {
+    id: serial("id").primaryKey(),
+    orderId: integer("order_id").references(() => tableOrders.id, {
+      onDelete: "set null",
+    }),
+    tableCode: varchar("table_code", { length: 30 }).notNull(),
+    guestName: varchar("guest_name", { length: 80 }),
+    rating: integer("rating").notNull(),
+    comment: text("comment"),
+    isPublished: boolean("is_published").default(false).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("idx_guest_reviews_published_created").on(t.isPublished, t.createdAt),
+  ]
+);
+
+export const mediaAssets = pgTable("media_assets", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  mimeType: varchar("mime_type", { length: 32 }).notNull(),
+  dataBase64: text("data_base64").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const tableOrderItems = pgTable("table_order_items", {
-  id: serial("id").primaryKey(),
-  orderId: integer("order_id")
-    .notNull()
-    .references(() => tableOrders.id, { onDelete: "cascade" }),
-  menuItemId: integer("menu_item_id").references(() => menuItems.id, {
-    onDelete: "set null",
-  }),
-  slug: varchar("slug", { length: 120 }).notNull(),
-  itemNameEn: text("item_name_en").notNull(),
-  itemNameKa: text("item_name_ka").notNull(),
-  itemNameRu: text("item_name_ru").notNull(),
-  variantKey: varchar("variant_key", { length: 64 }),
-  variantLabelEn: varchar("variant_label_en", { length: 80 }),
-  variantLabelKa: varchar("variant_label_ka", { length: 80 }),
-  variantLabelRu: varchar("variant_label_ru", { length: 80 }),
-  pricingUnit: varchar("pricing_unit", { length: 16 })
-    .default("portion")
-    .notNull(),
-  selectedModifiers: jsonb("selected_modifiers")
-    .$type<SelectedOrderModifier[]>()
-    .default([])
-    .notNull(),
-  station: varchar("station", { length: 16 }).default("kitchen").notNull(),
-  unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
-  quantity: integer("quantity").default(1).notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
-
-export const tableOrderStatusHistory = pgTable("table_order_status_history", {
-  id: serial("id").primaryKey(),
-  orderId: integer("order_id")
-    .notNull()
-    .references(() => tableOrders.id, { onDelete: "cascade" }),
-  fromStatus: varchar("from_status", { length: 24 }),
-  toStatus: varchar("to_status", { length: 24 }).notNull(),
-  changedByName: varchar("changed_by_name", { length: 80 }).notNull(),
-  changedByRole: varchar("changed_by_role", { length: 24 }).notNull(),
-  note: text("note"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
-
-export const serviceRequests = pgTable("service_requests", {
-  id: serial("id").primaryKey(),
-  tableId: integer("table_id").references(() => restaurantTables.id, {
-    onDelete: "set null",
-  }),
-  tableCode: varchar("table_code", { length: 30 }).notNull(),
-  tableName: varchar("table_name", { length: 80 }).notNull(),
-  type: varchar("type", { length: 32 }).notNull(),
-  note: text("note"),
-  status: varchar("status", { length: 16 }).default("OPEN").notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  resolvedAt: timestamp("resolved_at"),
-});
-
-export const guestReviews = pgTable("guest_reviews", {
-  id: serial("id").primaryKey(),
-  orderId: integer("order_id").references(() => tableOrders.id, {
-    onDelete: "set null",
-  }),
-  tableCode: varchar("table_code", { length: 30 }).notNull(),
-  guestName: varchar("guest_name", { length: 80 }),
-  rating: integer("rating").notNull(),
-  comment: text("comment"),
-  isPublished: boolean("is_published").default(false).notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    key: varchar("key", { length: 160 }).primaryKey(),
+    count: integer("count").notNull(),
+    resetAt: timestamp("reset_at").notNull(),
+  },
+  (t) => [index("idx_rate_limit_buckets_reset_at").on(t.resetAt)]
+);
 
 export const restaurantSettings = pgTable("restaurant_settings", {
   id: integer("id").primaryKey().default(1),
@@ -302,16 +364,23 @@ export const restaurantSettings = pgTable("restaurant_settings", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const adminSessions = pgTable("admin_sessions", {
-  id: serial("id").primaryKey(),
-  tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
-  role: varchar("role", { length: 24 }).default("admin").notNull(),
-  staffName: varchar("staff_name", { length: 80 })
-    .default("Administrator")
-    .notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-});
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    id: serial("id").primaryKey(),
+    tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
+    role: varchar("role", { length: 24 }).default("admin").notNull(),
+    staffName: varchar("staff_name", { length: 80 })
+      .default("Administrator")
+      .notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (t) => [
+    index("idx_admin_sessions_expires_at").on(t.expiresAt),
+    index("idx_admin_sessions_role").on(t.role),
+  ]
+);
 
 export type MenuItem = typeof menuItems.$inferSelect;
 export type NewMenuItem = typeof menuItems.$inferInsert;

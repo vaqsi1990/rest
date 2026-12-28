@@ -1,15 +1,44 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/admin-auth";
+import { saveMediaAsset } from "@/lib/store";
 
-const ALLOWED_TYPES: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-};
-const MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
+
+function detectImageMime(buffer: Buffer): string | null {
+  if (buffer.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
 
 export async function POST(request: Request) {
   const denied = await requireAdminApi();
@@ -27,28 +56,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_file" }, { status: 400 });
   }
 
-  const ext = ALLOWED_TYPES[file.type];
-  if (!ext) {
-    return NextResponse.json(
-      { error: "invalid_type", message: "Only JPEG, PNG, and WebP images are allowed." },
-      { status: 400 }
-    );
-  }
-
   if (file.size <= 0 || file.size > MAX_BYTES) {
     return NextResponse.json(
-      { error: "file_too_large", message: "Image must be 2 MB or smaller." },
+      { error: "file_too_large", message: "Image must be 1.5 MB or smaller." },
       { status: 400 }
     );
   }
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
-    const uploadsDir = path.join(process.cwd(), "public", "uploads");
-    await mkdir(uploadsDir, { recursive: true });
-    const filename = `${randomUUID()}.${ext}`;
-    await writeFile(path.join(uploadsDir, filename), buffer);
-    return NextResponse.json({ url: `/uploads/${filename}` }, { status: 201 });
+    const detectedMime = detectImageMime(buffer);
+    if (!detectedMime) {
+      return NextResponse.json(
+        {
+          error: "invalid_type",
+          message: "Only valid JPEG, PNG, and WebP images are allowed.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const id = randomUUID();
+    await saveMediaAsset({
+      id,
+      mimeType: detectedMime,
+      dataBase64: buffer.toString("base64"),
+    });
+
+    return NextResponse.json({ url: `/api/media/${id}` }, { status: 201 });
   } catch (error) {
     console.error("Upload failed:", error);
     return NextResponse.json({ error: "upload_failed" }, { status: 500 });

@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { regenerateTableQr } from "@/lib/store";
@@ -20,6 +21,7 @@ export async function POST(
     if (!table) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
+    revalidateTag("tables", { expire: 0 });
     return NextResponse.json({ table });
   } catch (error) {
     console.error("Failed to regenerate table QR:", error);

@@ -98,7 +98,7 @@ export function ReservationModal({
     document.addEventListener("keydown", handleKeyDown);
 
     let cancelled = false;
-    fetch("/api/menu?preorder=1", { cache: "no-store" })
+    fetch("/api/menu?preorder=1")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { items?: PreorderMenuItem[] } | null) => {
         if (!cancelled && data && Array.isArray(data.items)) {

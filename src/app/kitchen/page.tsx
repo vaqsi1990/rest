@@ -26,7 +26,7 @@ async function KitchenGate() {
   }
 
   const [orders, settings] = await Promise.all([
-    listTableOrders(),
+    listTableOrders({ limit: 80, includeHistory: false }),
     getSettings(),
   ]);
 

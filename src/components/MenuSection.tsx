@@ -80,6 +80,10 @@ export function MenuSection({ items }: { items: LocalizedMenuItem[] }) {
                       <img
                         src={item.imageUrl}
                         alt={name}
+                        loading="lazy"
+                        decoding="async"
+                        width={96}
+                        height={96}
                         className="h-20 w-20 shrink-0 rounded-[6px] border border-champagne/20 object-cover sm:h-24 sm:w-24"
                       />
                     )}

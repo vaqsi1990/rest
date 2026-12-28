@@ -1,7 +1,6 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getKitchenSession } from "@/lib/admin-auth";
-import { emitOrderEvent } from "@/lib/order-events";
 import { updateMenuItem } from "@/lib/store";
 
 export async function PATCH(
@@ -35,7 +34,6 @@ export async function PATCH(
 
   revalidateTag("menu", { expire: 0 });
   revalidatePath("/[locale]", "layout");
-  emitOrderEvent({ type: "menu_updated", status: updated.isAvailable ? "AVAILABLE" : "SOLD_OUT" });
 
   return NextResponse.json({
     item: {

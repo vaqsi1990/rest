@@ -8,9 +8,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-jost), var(--font-noto-georgian), system-ui, sans-serif;
-  --font-serif: var(--font-cormorant), var(--font-noto-serif-georgian), Georgia, serif;
-  --font-script: var(--font-marck), var(--font-noto-serif-georgian), cursive;
+  --font-sans: var(--font-jost), var(--font-noto-georgian, system-ui), system-ui, sans-serif;
+  --font-serif: var(--font-cormorant), var(--font-noto-serif-georgian, Georgia), Georgia, serif;
+  --font-script: var(--font-marck), var(--font-noto-serif-georgian, cursive), cursive;
 }
 
 @theme {
@@ -32,7 +32,7 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-jost), var(--font-noto-georgian), system-ui, sans-serif;
+  font-family: var(--font-jost), var(--font-noto-georgian, system-ui), system-ui, sans-serif;
   font-weight: 300;
 }
 

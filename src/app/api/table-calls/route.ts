@@ -1,12 +1,13 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { loadTableByToken } from "@/lib/menu";
 import { SERVICE_REQUEST_TYPES, type ServiceRequestType } from "@/lib/menu-helpers";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { createServiceRequest, getTableByToken } from "@/lib/store";
+import { createServiceRequest } from "@/lib/store";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`table-call:${ip}`, 6, 3 * 60 * 1000);
+  const rl = await checkRateLimit(`table-call:${ip}`, 6, 3 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const table = await getTableByToken(qrToken);
+  const table = await loadTableByToken(qrToken);
   if (!table || !table.isActive) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
   }
@@ -68,9 +69,11 @@ export async function POST(request: Request) {
       : type === "REQUEST_BILL_CARD"
         ? "Bill Requested (CARD)"
         : "Bill Requested (CASH)";
-  void sendTelegramAlert(
-    `🔔 <b>${label}</b>\nTable: <b>${escapeHtml(table.code)}</b> (${escapeHtml(table.name)})${note ? `\nNote: <i>${escapeHtml(note)}</i>` : ""}`
-  );
+  after(async () => {
+    await sendTelegramAlert(
+      `🔔 <b>${label}</b>\nTable: <b>${escapeHtml(table.code)}</b> (${escapeHtml(table.name)})${note ? `\nNote: <i>${escapeHtml(note)}</i>` : ""}`
+    );
+  });
 
   return NextResponse.json({ ok: true, serviceRequest: created }, { status: 201 });
 }

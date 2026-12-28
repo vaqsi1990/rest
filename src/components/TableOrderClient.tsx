@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "@/i18n/navigation";
 import type { AppLocale } from "@/i18n/routing";
 import {
@@ -181,6 +181,8 @@ export function TableOrderClient({
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [sendingFeedback, setSendingFeedback] = useState(false);
 
+  const tabEtagRef = useRef<string | null>(null);
+
   const itemsById = useMemo(
     () => new Map(items.map((item) => [item.id, item])),
     [items]
@@ -205,11 +207,20 @@ export function TableOrderClient({
   const fetchTab = useCallback(
     async (pinToUse: string) => {
       try {
+        const headers: Record<string, string> = {};
+        if (pinToUse) headers["x-table-pin"] = pinToUse;
+        if (tabEtagRef.current) headers["If-None-Match"] = tabEtagRef.current;
+
         const res = await fetch(
-          `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}&pin=${encodeURIComponent(pinToUse)}`,
-          { cache: "no-store" }
+          `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}`,
+          {
+            cache: "no-store",
+            headers: Object.keys(headers).length > 0 ? headers : undefined,
+          }
         );
-        if (!res.ok) return;
+        if (res.status === 304 || !res.ok) return;
+        const etag = res.headers.get("etag");
+        if (etag) tabEtagRef.current = etag;
         const data = (await res.json()) as {
           pinRequired?: boolean;
           orders?: TrackedOrder[];
@@ -228,19 +239,40 @@ export function TableOrderClient({
     [table.qrToken, table.pinRequired]
   );
 
+  const hasActiveOrders =
+    tabOrders.some((o) => {
+      const s = normalizeOrderStatus(o.status);
+      return s !== "SERVED" && s !== "CANCELLED";
+    }) ||
+    recentOrders.some((o) => {
+      const s = normalizeOrderStatus(o.status);
+      return s !== "SERVED" && s !== "CANCELLED";
+    });
+
+  // Initial fetch once when unlocked
   useEffect(() => {
     if (pinLocked) return;
     const initTimer = window.setTimeout(() => {
       void fetchTab(pin);
     }, 0);
-    const id = window.setInterval(() => {
-      void fetchTab(pin);
-    }, 6000);
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(id);
-    };
+    return () => window.clearTimeout(initTimer);
   }, [pinLocked, pin, fetchTab]);
+
+  // Only poll every 8s when tab is visible AND guest has active orders or tracker open
+  useEffect(() => {
+    if (pinLocked || (!showTracker && !hasActiveOrders)) return;
+    const syncIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void fetchTab(pin);
+      }
+    };
+    const id = window.setInterval(syncIfVisible, 8000);
+    document.addEventListener("visibilitychange", syncIfVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", syncIfVisible);
+    };
+  }, [pinLocked, pin, showTracker, hasActiveOrders, fetchTab]);
 
   async function handleUnlockPin(e: FormEvent) {
     e.preventDefault();
@@ -248,8 +280,11 @@ export function TableOrderClient({
     const candidate = pinDraft.trim();
     if (!candidate) return;
     const res = await fetch(
-      `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}&pin=${encodeURIComponent(candidate)}`,
-      { cache: "no-store" }
+      `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}`,
+      {
+        cache: "no-store",
+        headers: { "x-table-pin": candidate },
+      }
     );
     const data = (await res.json().catch(() => null)) as {
       pinRequired?: boolean;
@@ -262,6 +297,7 @@ export function TableOrderClient({
     }
     setPin(candidate);
     setPinLocked(false);
+    tabEtagRef.current = res.headers.get("etag");
     setTabOrders(data?.orders ?? []);
     setTabSummary(data?.summary ?? null);
     try {
@@ -529,6 +565,7 @@ export function TableOrderClient({
       setNotes("");
       setReviewOpen(false);
       setShowTracker(true);
+      tabEtagRef.current = null;
       await fetchTab(pin);
     } catch {
       setError(t("errorGeneric"));
@@ -550,6 +587,7 @@ export function TableOrderClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           qrToken: table.qrToken,
+          pin,
           orderId: latestServed?.id ?? null,
           guestName,
           rating,
@@ -1053,6 +1091,8 @@ export function TableOrderClient({
                   <img
                     src={item.imageUrl}
                     alt={name}
+                    loading="lazy"
+                    decoding="async"
                     className="h-44 w-full border-b border-champagne/15 object-cover"
                   />
                 )}

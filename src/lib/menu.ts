@@ -11,10 +11,13 @@ import {
 } from "./menu-helpers";
 import {
   getPublicSettingsDirect,
+  getTableByToken,
   listGuestReviews,
   listMenuItems,
   type GuestReviewRecord,
+  type MenuItemRecord,
   type PublicSettingsRecord,
+  type TableRecord,
 } from "./store";
 
 export {
@@ -66,6 +69,23 @@ export async function loadMenuItems(): Promise<LoadMenuResult> {
   };
 }
 
+export async function loadOrderMenuItems(): Promise<MenuItemRecord[]> {
+  "use cache";
+  cacheTag("menu");
+  const { items } = await listMenuItems({ onlyAvailable: true });
+  return items;
+}
+
+export async function loadPreorderMenuItems(): Promise<MenuItemRecord[]> {
+  "use cache";
+  cacheTag("menu");
+  const { items } = await listMenuItems({
+    onlyAvailable: true,
+    onlyPreorder: true,
+  });
+  return items;
+}
+
 export async function getPublicSettings(): Promise<PublicSettingsRecord> {
   "use cache";
   cacheTag("settings");
@@ -76,4 +96,12 @@ export async function loadPublishedReviews(): Promise<GuestReviewRecord[]> {
   "use cache";
   cacheTag("reviews");
   return listGuestReviews(true);
+}
+
+export async function loadTableByToken(
+  qrToken: string
+): Promise<TableRecord | null> {
+  "use cache";
+  cacheTag("tables");
+  return getTableByToken(qrToken);
 }

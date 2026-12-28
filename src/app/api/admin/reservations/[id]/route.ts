@@ -1,10 +1,10 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { RESERVATION_STATUSES, type ReservationStatus } from "@/db/schema";
 import { requireAdminApi } from "@/lib/admin-auth";
+import { getPublicSettings } from "@/lib/menu";
 import { escapeHtml, sendBookingEmail } from "@/lib/notifications";
 import {
   deleteReservation,
-  getRawSettings,
   updateReservation,
   type ReservationInput,
 } from "@/lib/store";
@@ -120,16 +120,19 @@ export async function PATCH(
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
     if (patch.status === "confirmed" || patch.status === "cancelled") {
-      const settings = await getRawSettings();
-      const subj =
-        patch.status === "confirmed"
-          ? `${settings.restaurantName} — Reservation Confirmed`
-          : `${settings.restaurantName} — Reservation Cancelled`;
-      const bodyHtml =
-        patch.status === "confirmed"
-          ? `<p>Dear ${escapeHtml(reservation.guestName)},</p><p>Your reservation for <strong>${reservation.guests} guest(s)</strong> on <strong>${escapeHtml(reservation.reservationDate)}</strong> is confirmed${reservation.tableNumber ? ` (Table ${escapeHtml(reservation.tableNumber)})` : ""}.</p><p>We look forward to welcoming you — ${escapeHtml(settings.restaurantName)}</p>`
-          : `<p>Dear ${escapeHtml(reservation.guestName)},</p><p>Your reservation for <strong>${escapeHtml(reservation.reservationDate)}</strong> has been cancelled.</p><p>— ${escapeHtml(settings.restaurantName)}</p>`;
-      void sendBookingEmail({ to: reservation.email, subject: subj, html: bodyHtml });
+      const nextStatus = patch.status;
+      after(async () => {
+        const settings = await getPublicSettings();
+        const subj =
+          nextStatus === "confirmed"
+            ? `${settings.restaurantName} — Reservation Confirmed`
+            : `${settings.restaurantName} — Reservation Cancelled`;
+        const bodyHtml =
+          nextStatus === "confirmed"
+            ? `<p>Dear ${escapeHtml(reservation.guestName)},</p><p>Your reservation for <strong>${reservation.guests} guest(s)</strong> on <strong>${escapeHtml(reservation.reservationDate)}</strong> is confirmed${reservation.tableNumber ? ` (Table ${escapeHtml(reservation.tableNumber)})` : ""}.</p><p>We look forward to welcoming you — ${escapeHtml(settings.restaurantName)}</p>`
+            : `<p>Dear ${escapeHtml(reservation.guestName)},</p><p>Your reservation for <strong>${escapeHtml(reservation.reservationDate)}</strong> has been cancelled.</p><p>— ${escapeHtml(settings.restaurantName)}</p>`;
+        await sendBookingEmail({ to: reservation.email, subject: subj, html: bodyHtml });
+      });
     }
     return NextResponse.json({ reservation });
   } catch (error) {

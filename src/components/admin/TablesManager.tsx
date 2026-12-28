@@ -358,8 +358,13 @@ export function TablesManager({
         onToast("error", "Popup blocked — allow popups to print.");
         return;
       }
+      const safeCode = table.code
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
       win.document.write(
-        `<!doctype html><html><head><title>Table ${table.code} QR</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:420px;width:100%;height:auto}</style></head><body><img src="${pngUrl}" onload="window.print()" /></body></html>`
+        `<!doctype html><html><head><title>Table ${safeCode} QR</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:420px;width:100%;height:auto}</style></head><body><img src="${pngUrl}" onload="window.print()" /></body></html>`
       );
       win.document.close();
     } catch {

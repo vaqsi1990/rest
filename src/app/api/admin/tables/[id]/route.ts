@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
@@ -76,6 +77,7 @@ export async function PATCH(
     if (!table) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
+    revalidateTag("tables", { expire: 0 });
     return NextResponse.json({ table });
   } catch (error) {
     if (error instanceof DuplicateTableCodeError) {
@@ -104,6 +106,7 @@ export async function DELETE(
     if (!deleted) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
+    revalidateTag("tables", { expire: 0 });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Failed to delete table:", error);

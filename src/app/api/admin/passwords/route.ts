@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import {
+  createAdminSessionCookie,
   hashPassword,
   requireAdminApi,
   verifyAdminPassword,
 } from "@/lib/admin-auth";
-import { updateStaffPasswordHash } from "@/lib/store";
+import {
+  deleteSessionsByRole,
+  updateStaffPasswordHash,
+} from "@/lib/store";
 
 export async function POST(request: Request) {
   const denied = await requireAdminApi();
@@ -25,9 +29,15 @@ export async function POST(request: Request) {
     typeof body.currentAdminPassword === "string"
       ? body.currentAdminPassword
       : "";
-  if (!currentAdminPassword || !(await verifyAdminPassword(currentAdminPassword))) {
+  if (
+    !currentAdminPassword ||
+    !(await verifyAdminPassword(currentAdminPassword))
+  ) {
     return NextResponse.json(
-      { error: "invalid_current_password", message: "Current admin password is incorrect." },
+      {
+        error: "invalid_current_password",
+        message: "Current admin password is incorrect.",
+      },
       { status: 401 }
     );
   }
@@ -43,30 +53,44 @@ export async function POST(request: Request) {
 
   if (!newAdmin && !newKitchen) {
     return NextResponse.json(
-      { error: "nothing_to_update", message: "Enter a new admin or kitchen password." },
+      {
+        error: "nothing_to_update",
+        message: "Enter a new admin or kitchen password.",
+      },
       { status: 400 }
     );
   }
 
   if (newAdmin && newAdmin.length < 6) {
     return NextResponse.json(
-      { error: "admin_password_too_short", message: "Admin password must be at least 6 characters." },
+      {
+        error: "admin_password_too_short",
+        message: "Admin password must be at least 6 characters.",
+      },
       { status: 400 }
     );
   }
 
   if (newKitchen && newKitchen.length < 4) {
     return NextResponse.json(
-      { error: "kitchen_password_too_short", message: "Kitchen password must be at least 4 characters." },
+      {
+        error: "kitchen_password_too_short",
+        message: "Kitchen password must be at least 4 characters.",
+      },
       { status: 400 }
     );
   }
 
   if (newAdmin) {
     await updateStaffPasswordHash("admin", hashPassword(newAdmin));
+    // Revoke all old admin sessions, then keep this admin signed in
+    await deleteSessionsByRole("admin");
+    await createAdminSessionCookie("Administrator");
   }
   if (newKitchen) {
     await updateStaffPasswordHash("kitchen", hashPassword(newKitchen));
+    // Immediately force all kitchen devices to re-authenticate
+    await deleteSessionsByRole("kitchen");
   }
 
   return NextResponse.json({

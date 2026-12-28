@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, lt, ne, sql } from "drizzle-orm";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, notInArray, sql } from "drizzle-orm";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getDb, getTxDb, isDatabaseConfigured } from "@/db";
 import { sampleMenuItems } from "@/db/sample-data";
 import {
   adminSessions,
   guestReviews,
+  mediaAssets,
   menuItems,
   reservationItems,
   reservations,
@@ -45,7 +46,6 @@ import {
   type SelectedOrderModifier,
   type ServiceRequestType,
 } from "./menu-helpers";
-import { emitOrderEvent } from "./order-events";
 import {
   canRolePerformTransition,
   normalizeOrderStatus,
@@ -1164,13 +1164,26 @@ export async function updateMenuItem(
 ): Promise<MenuItemRecord | null> {
   const db = getDb();
   if (db) {
+    let prevImageUrl: string | null = null;
+    if (input.imageUrl !== undefined) {
+      const existing = await db
+        .select({ imageUrl: menuItems.imageUrl })
+        .from(menuItems)
+        .where(eq(menuItems.id, id))
+        .limit(1);
+      prevImageUrl = existing[0]?.imageUrl ?? null;
+    }
     try {
       const [updated] = await db
         .update(menuItems)
         .set({ ...input, updatedAt: new Date() })
         .where(eq(menuItems.id, id))
         .returning();
-      return updated ? serializeMenuItem(updated) : null;
+      if (!updated) return null;
+      if (prevImageUrl && prevImageUrl !== updated.imageUrl) {
+        await deleteMediaAssetIfUnused(prevImageUrl).catch(() => {});
+      }
+      return serializeMenuItem(updated);
     } catch (error) {
       if (isPgUniqueViolation(error))
         throw new DuplicateSlugError(input.slug ?? "");
@@ -1178,7 +1191,8 @@ export async function updateMenuItem(
     }
   }
 
-  return withLocalLock(async () => {
+  let prevLocalImageUrl: string | null = null;
+  const updated = await withLocalLock(async () => {
     const local = await readLocalStore();
     const idx = local.menuItems.findIndex((item) => item.id === id);
     if (idx === -1) return null;
@@ -1190,15 +1204,22 @@ export async function updateMenuItem(
     ) {
       throw new DuplicateSlugError(input.slug);
     }
-    const updated: MenuItemRecord = {
+    if (input.imageUrl !== undefined) {
+      prevLocalImageUrl = local.menuItems[idx].imageUrl ?? null;
+    }
+    const next: MenuItemRecord = {
       ...local.menuItems[idx],
       ...input,
       updatedAt: nowIso(),
     };
-    local.menuItems[idx] = updated;
+    local.menuItems[idx] = next;
     await writeLocalStore(local);
-    return updated;
+    return next;
   });
+  if (updated && prevLocalImageUrl && prevLocalImageUrl !== updated.imageUrl) {
+    await deleteMediaAssetIfUnused(prevLocalImageUrl).catch(() => {});
+  }
+  return updated;
 }
 
 export async function deleteMenuItem(id: number): Promise<boolean> {
@@ -1207,34 +1228,48 @@ export async function deleteMenuItem(id: number): Promise<boolean> {
     const deleted = await db
       .delete(menuItems)
       .where(eq(menuItems.id, id))
-      .returning({ id: menuItems.id });
+      .returning({ id: menuItems.id, imageUrl: menuItems.imageUrl });
+    if (deleted[0]?.imageUrl) {
+      await deleteMediaAssetIfUnused(deleted[0].imageUrl).catch(() => {});
+    }
     return deleted.length > 0;
   }
 
-  return withLocalLock(async () => {
+  const removedImageUrl = await withLocalLock(async () => {
     const local = await readLocalStore();
-    const prevLen = local.menuItems.length;
+    const target = local.menuItems.find((item) => item.id === id);
+    if (!target) return undefined;
     local.menuItems = local.menuItems.filter((item) => item.id !== id);
-    if (local.menuItems.length === prevLen) return false;
     await writeLocalStore(local);
-    return true;
+    return target.imageUrl ?? null;
   });
+  if (removedImageUrl === undefined) return false;
+  if (removedImageUrl) {
+    await deleteMediaAssetIfUnused(removedImageUrl).catch(() => {});
+  }
+  return true;
 }
 
 /* -------------------------------------------------------------------------- */
 /*                                Reservations                                */
 /* -------------------------------------------------------------------------- */
 
-export async function listReservations(): Promise<ReservationRecord[]> {
+export async function listReservations(limit = 200): Promise<ReservationRecord[]> {
   const db = getDb();
   if (db) {
-    const [resRows, itemRows] = await Promise.all([
-      db
-        .select()
-        .from(reservations)
-        .orderBy(desc(reservations.createdAt), desc(reservations.id)),
-      db.select().from(reservationItems).orderBy(asc(reservationItems.id)),
-    ]);
+    const resRows = await db
+      .select()
+      .from(reservations)
+      .orderBy(desc(reservations.createdAt), desc(reservations.id))
+      .limit(limit);
+
+    if (resRows.length === 0) return [];
+    const ids = resRows.map((r) => r.id);
+    const itemRows = await db
+      .select()
+      .from(reservationItems)
+      .where(inArray(reservationItems.reservationId, ids))
+      .orderBy(asc(reservationItems.id));
 
     const itemsByResId = new Map<number, ReservationItemRecord[]>();
     for (const row of itemRows) {
@@ -1249,11 +1284,13 @@ export async function listReservations(): Promise<ReservationRecord[]> {
   }
 
   const local = await readLocalStore();
-  return [...local.reservations].sort((a, b) =>
-    a.createdAt !== b.createdAt
-      ? b.createdAt.localeCompare(a.createdAt)
-      : b.id - a.id
-  );
+  return [...local.reservations]
+    .sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? b.createdAt.localeCompare(a.createdAt)
+        : b.id - a.id
+    )
+    .slice(0, limit);
 }
 
 export async function countBookedGuestsNearSlot(
@@ -1263,9 +1300,46 @@ export async function countBookedGuestsNearSlot(
   const targetMs = new Date(reservationDate).getTime();
   if (Number.isNaN(targetMs)) return 0;
   const windowMs = windowHours * 60 * 60 * 1000;
-  const all = await listReservations();
+
+  const db = getDb();
+  if (db) {
+    const isIsoPrefix = /^\d{4}-\d{2}-\d{2}/.test(reservationDate);
+    const whereClause = isIsoPrefix
+      ? and(
+          notInArray(reservations.status, ["cancelled", "completed"]),
+          gte(
+            reservations.reservationDate,
+            new Date(targetMs - 86_400_000).toISOString().slice(0, 10)
+          ),
+          lte(
+            reservations.reservationDate,
+            new Date(targetMs + 2 * 86_400_000).toISOString().slice(0, 10)
+          )
+        )
+      : notInArray(reservations.status, ["cancelled", "completed"]);
+
+    const rows = await db
+      .select({
+        guests: reservations.guests,
+        reservationDate: reservations.reservationDate,
+      })
+      .from(reservations)
+      .where(whereClause);
+
+    let sum = 0;
+    for (const r of rows) {
+      const ms = new Date(r.reservationDate).getTime();
+      if (Number.isNaN(ms)) continue;
+      if (Math.abs(ms - targetMs) < windowMs) {
+        sum += r.guests;
+      }
+    }
+    return sum;
+  }
+
+  const local = await readLocalStore();
   let sum = 0;
-  for (const r of all) {
+  for (const r of local.reservations) {
     if (r.status === "cancelled" || r.status === "completed") continue;
     const ms = new Date(r.reservationDate).getTime();
     if (Number.isNaN(ms)) continue;
@@ -1597,22 +1671,39 @@ export async function deleteTable(id: number): Promise<boolean> {
 /*                                Table Orders                                */
 /* -------------------------------------------------------------------------- */
 
-export async function listTableOrders(): Promise<TableOrderRecord[]> {
+export async function listTableOrders(options?: {
+  limit?: number;
+  includeHistory?: boolean;
+}): Promise<TableOrderRecord[]> {
+  const limit = Math.max(1, Math.min(500, options?.limit ?? 200));
+  const includeHistory = options?.includeHistory ?? true;
   const db = getDb();
   if (db) {
-    const [orderRows, itemRows, historyRows] = await Promise.all([
+    const orderRows = await db
+      .select()
+      .from(tableOrders)
+      .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id))
+      .limit(limit);
+
+    if (orderRows.length === 0) return [];
+    const ids = orderRows.map((r) => r.id);
+
+    const [itemRows, historyRows] = await Promise.all([
       db
         .select()
-        .from(tableOrders)
-        .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id)),
-      db.select().from(tableOrderItems).orderBy(asc(tableOrderItems.id)),
-      db
-        .select()
-        .from(tableOrderStatusHistory)
-        .orderBy(
-          asc(tableOrderStatusHistory.createdAt),
-          asc(tableOrderStatusHistory.id)
-        ),
+        .from(tableOrderItems)
+        .where(inArray(tableOrderItems.orderId, ids))
+        .orderBy(asc(tableOrderItems.id)),
+      includeHistory
+        ? db
+            .select()
+            .from(tableOrderStatusHistory)
+            .where(inArray(tableOrderStatusHistory.orderId, ids))
+            .orderBy(
+              asc(tableOrderStatusHistory.createdAt),
+              asc(tableOrderStatusHistory.id)
+            )
+        : Promise.resolve([]),
     ]);
 
     const itemsByOrderId = new Map<number, TableOrderItemRecord[]>();
@@ -1639,24 +1730,65 @@ export async function listTableOrders(): Promise<TableOrderRecord[]> {
   }
 
   const local = await readLocalStore();
-  return [...local.tableOrders].sort((a, b) =>
-    a.createdAt !== b.createdAt
-      ? b.createdAt.localeCompare(a.createdAt)
-      : b.id - a.id
-  );
+  return [...local.tableOrders]
+    .sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? b.createdAt.localeCompare(a.createdAt)
+        : b.id - a.id
+    )
+    .slice(0, limit);
 }
 
 export async function listActiveUnpaidOrdersForTable(
   tableId: number
 ): Promise<TableOrderRecord[]> {
-  const all = await listTableOrders();
-  return all.filter(
-    (o) =>
-      o.tableId === tableId &&
-      o.orderType === "DINE_IN" &&
-      o.status !== "CANCELLED" &&
-      o.paymentStatus === "UNPAID"
-  );
+  const db = getDb();
+  if (db) {
+    const orderRows = await db
+      .select()
+      .from(tableOrders)
+      .where(
+        and(
+          eq(tableOrders.tableId, tableId),
+          eq(tableOrders.orderType, "DINE_IN"),
+          eq(tableOrders.paymentStatus, "UNPAID"),
+          ne(tableOrders.status, "CANCELLED")
+        )
+      )
+      .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id))
+      .limit(30);
+
+    if (orderRows.length === 0) return [];
+    const ids = orderRows.map((o) => o.id);
+    const itemRows = await db
+      .select()
+      .from(tableOrderItems)
+      .where(inArray(tableOrderItems.orderId, ids))
+      .orderBy(asc(tableOrderItems.id));
+
+    const itemsByOrderId = new Map<number, TableOrderItemRecord[]>();
+    for (const row of itemRows) {
+      const list = itemsByOrderId.get(row.orderId) ?? [];
+      list.push(serializeTableOrderItem(row));
+      itemsByOrderId.set(row.orderId, list);
+    }
+
+    return orderRows.map((row) =>
+      serializeTableOrder(row, itemsByOrderId.get(row.id) ?? [], [])
+    );
+  }
+
+  const local = await readLocalStore();
+  return local.tableOrders
+    .filter(
+      (o) =>
+        o.tableId === tableId &&
+        o.orderType === "DINE_IN" &&
+        o.status !== "CANCELLED" &&
+        o.paymentStatus === "UNPAID"
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 30);
 }
 
 export async function getTableOrderByNumberAndToken(
@@ -1781,14 +1913,6 @@ export async function createTableOrder(
       );
     });
 
-    emitOrderEvent({
-      type: "created",
-      orderId: record.id,
-      orderNumber: record.orderNumber,
-      status: record.status,
-      tableCode: record.tableCode,
-    });
-
     return record;
   }
 
@@ -1853,14 +1977,6 @@ export async function createTableOrder(
     return created;
   });
 
-  emitOrderEvent({
-    type: "created",
-    orderId: record.id,
-    orderNumber: record.orderNumber,
-    status: record.status,
-    tableCode: record.tableCode,
-  });
-
   return record;
 }
 
@@ -1894,22 +2010,14 @@ export async function markOrderPaid(
         .where(eq(tableOrderStatusHistory.orderId, id))
         .orderBy(asc(tableOrderStatusHistory.id)),
     ]);
-    const rec = serializeTableOrder(
+    return serializeTableOrder(
       updated,
       itemRows.map(serializeTableOrderItem),
       historyRows.map(serializeHistory)
     );
-    emitOrderEvent({
-      type: "updated",
-      orderId: rec.id,
-      orderNumber: rec.orderNumber,
-      status: rec.status,
-      tableCode: rec.tableCode,
-    });
-    return rec;
   }
 
-  const rec = await withLocalLock(async () => {
+  return withLocalLock(async () => {
     const local = await readLocalStore();
     const idx = local.tableOrders.findIndex((o) => o.id === id);
     if (idx === -1) return null;
@@ -1925,16 +2033,6 @@ export async function markOrderPaid(
     await writeLocalStore(local);
     return updated;
   });
-  if (rec) {
-    emitOrderEvent({
-      type: "updated",
-      orderId: rec.id,
-      orderNumber: rec.orderNumber,
-      status: rec.status,
-      tableCode: rec.tableCode,
-    });
-  }
-  return rec;
 }
 
 export async function closeTableTab(
@@ -1960,13 +2058,10 @@ export async function closeTableTab(
         )
       )
       .returning({ id: tableOrders.id });
-    if (rows.length > 0) {
-      emitOrderEvent({ type: "updated", status: "PAID" });
-    }
     return rows.length;
   }
 
-  const count = await withLocalLock(async () => {
+  return withLocalLock(async () => {
     const local = await readLocalStore();
     const ts = nowIso();
     let updatedCount = 0;
@@ -1990,10 +2085,6 @@ export async function closeTableTab(
     if (updatedCount > 0) await writeLocalStore(local);
     return updatedCount;
   });
-  if (count > 0) {
-    emitOrderEvent({ type: "updated", status: "PAID" });
-  }
-  return count;
 }
 
 export type TransitionOrderInput = {
@@ -2102,16 +2193,6 @@ export async function transitionTableOrderStatus(
       );
     });
 
-    if (record) {
-      emitOrderEvent({
-        type: "updated",
-        orderId: record.id,
-        orderNumber: record.orderNumber,
-        status: record.status,
-        tableCode: record.tableCode,
-      });
-    }
-
     return record;
   }
 
@@ -2183,16 +2264,6 @@ export async function transitionTableOrderStatus(
     return updated;
   });
 
-  if (record) {
-    emitOrderEvent({
-      type: "updated",
-      orderId: record.id,
-      orderNumber: record.orderNumber,
-      status: record.status,
-      tableCode: record.tableCode,
-    });
-  }
-
   return record;
 }
 
@@ -2220,17 +2291,7 @@ export async function deleteTableOrder(id: number): Promise<boolean> {
       .where(eq(tableOrders.id, id))
       .returning({ id: tableOrders.id });
 
-    if (deleted.length > 0) {
-      emitOrderEvent({
-        type: "deleted",
-        orderId: existing[0].id,
-        orderNumber: existing[0].orderNumber,
-        status: "DELETED",
-        tableCode: existing[0].tableCode,
-      });
-      return true;
-    }
-    return false;
+    return deleted.length > 0;
   }
 
   const deletedMeta = await withLocalLock(async () => {
@@ -2245,15 +2306,111 @@ export async function deleteTableOrder(id: number): Promise<boolean> {
     return target;
   });
 
-  if (!deletedMeta) return false;
-  emitOrderEvent({
-    type: "deleted",
-    orderId: deletedMeta.id,
-    orderNumber: deletedMeta.orderNumber,
-    status: "DELETED",
-    tableCode: deletedMeta.tableCode,
-  });
-  return true;
+  return deletedMeta !== null;
+}
+
+function sanitizeEtagPart(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9._:-]/g, "_");
+}
+
+export async function getOrdersVersionTag(): Promise<string> {
+  const db = getDb();
+  if (db) {
+    const result = await db.execute(sql`
+      SELECT
+        COUNT(*)::text AS cnt,
+        COALESCE(MAX(updated_at), to_timestamp(0))::text AS max_upd,
+        COALESCE(SUM(version), 0)::text AS sum_ver
+      FROM table_orders
+    `);
+    const row = (result.rows?.[0] ?? null) as
+      | { cnt?: string; max_upd?: string; sum_ver?: string }
+      | null;
+    const cnt = sanitizeEtagPart(String(row?.cnt ?? "0"));
+    const maxUpd = sanitizeEtagPart(String(row?.max_upd ?? "0"));
+    const sumVer = sanitizeEtagPart(String(row?.sum_ver ?? "0"));
+    return `W/"orders-${cnt}-${maxUpd}-${sumVer}"`;
+  }
+
+  const local = await readLocalStore();
+  let maxUpd = "";
+  let sumVer = 0;
+  for (const o of local.tableOrders) {
+    if (o.updatedAt > maxUpd) maxUpd = o.updatedAt;
+    sumVer += o.version;
+  }
+  return `W/"orders-${local.tableOrders.length}-${sanitizeEtagPart(maxUpd || "0")}-${sumVer}"`;
+}
+
+export async function getServiceRequestsVersionTag(): Promise<string> {
+  const db = getDb();
+  if (db) {
+    const result = await db.execute(sql`
+      SELECT
+        COUNT(*)::text AS cnt,
+        COALESCE(MAX(created_at), to_timestamp(0))::text AS max_crt,
+        COALESCE(MAX(resolved_at), to_timestamp(0))::text AS max_res
+      FROM service_requests
+    `);
+    const row = (result.rows?.[0] ?? null) as
+      | { cnt?: string; max_crt?: string; max_res?: string }
+      | null;
+    const cnt = sanitizeEtagPart(String(row?.cnt ?? "0"));
+    const maxCrt = sanitizeEtagPart(String(row?.max_crt ?? "0"));
+    const maxRes = sanitizeEtagPart(String(row?.max_res ?? "0"));
+    return `W/"calls-${cnt}-${maxCrt}-${maxRes}"`;
+  }
+
+  const local = await readLocalStore();
+  let maxCrt = "";
+  let maxRes = "";
+  for (const r of local.serviceRequests) {
+    if (r.createdAt > maxCrt) maxCrt = r.createdAt;
+    if (r.resolvedAt && r.resolvedAt > maxRes) maxRes = r.resolvedAt;
+  }
+  return `W/"calls-${local.serviceRequests.length}-${sanitizeEtagPart(maxCrt || "0")}-${sanitizeEtagPart(maxRes || "0")}"`;
+}
+
+export async function getTableTabVersionTag(tableId: number): Promise<string> {
+  const db = getDb();
+  if (db) {
+    const result = await db.execute(sql`
+      SELECT
+        COUNT(*)::text AS cnt,
+        COALESCE(MAX(updated_at), to_timestamp(0))::text AS max_upd,
+        COALESCE(SUM(version), 0)::text AS sum_ver
+      FROM table_orders
+      WHERE table_id = ${tableId}
+        AND order_type = 'DINE_IN'
+        AND payment_status = 'UNPAID'
+        AND status <> 'CANCELLED'
+    `);
+    const row = (result.rows?.[0] ?? null) as
+      | { cnt?: string; max_upd?: string; sum_ver?: string }
+      | null;
+    const cnt = sanitizeEtagPart(String(row?.cnt ?? "0"));
+    const maxUpd = sanitizeEtagPart(String(row?.max_upd ?? "0"));
+    const sumVer = sanitizeEtagPart(String(row?.sum_ver ?? "0"));
+    return `W/"tab-${tableId}-${cnt}-${maxUpd}-${sumVer}"`;
+  }
+
+  const local = await readLocalStore();
+  let cnt = 0;
+  let maxUpd = "";
+  let sumVer = 0;
+  for (const o of local.tableOrders) {
+    if (
+      o.tableId === tableId &&
+      o.orderType === "DINE_IN" &&
+      o.paymentStatus === "UNPAID" &&
+      o.status !== "CANCELLED"
+    ) {
+      cnt++;
+      if (o.updatedAt > maxUpd) maxUpd = o.updatedAt;
+      sumVer += o.version;
+    }
+  }
+  return `W/"tab-${tableId}-${cnt}-${sanitizeEtagPart(maxUpd || "0")}-${sumVer}"`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2296,16 +2453,10 @@ export async function createServiceRequest(input: {
         status: "OPEN",
       })
       .returning();
-    const rec = serializeServiceRequest(created);
-    emitOrderEvent({
-      type: "service_request",
-      tableCode: rec.tableCode,
-      status: rec.type,
-    });
-    return rec;
+    return serializeServiceRequest(created);
   }
 
-  const rec = await withLocalLock(async () => {
+  return withLocalLock(async () => {
     const local = await readLocalStore();
     const created: ServiceRequestRecord = {
       id: local.nextServiceRequestId++,
@@ -2322,12 +2473,6 @@ export async function createServiceRequest(input: {
     await writeLocalStore(local);
     return created;
   });
-  emitOrderEvent({
-    type: "service_request",
-    tableCode: rec.tableCode,
-    status: rec.type,
-  });
-  return rec;
 }
 
 export async function resolveServiceRequest(
@@ -2340,13 +2485,10 @@ export async function resolveServiceRequest(
       .set({ status: "RESOLVED", resolvedAt: new Date() })
       .where(eq(serviceRequests.id, id))
       .returning();
-    if (!updated) return null;
-    const rec = serializeServiceRequest(updated);
-    emitOrderEvent({ type: "service_request", status: "RESOLVED" });
-    return rec;
+    return updated ? serializeServiceRequest(updated) : null;
   }
 
-  const rec = await withLocalLock(async () => {
+  return withLocalLock(async () => {
     const local = await readLocalStore();
     const idx = local.serviceRequests.findIndex((r) => r.id === id);
     if (idx === -1) return null;
@@ -2359,10 +2501,6 @@ export async function resolveServiceRequest(
     await writeLocalStore(local);
     return updated;
   });
-  if (rec) {
-    emitOrderEvent({ type: "service_request", status: "RESOLVED" });
-  }
-  return rec;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2410,16 +2548,10 @@ export async function createGuestReview(input: {
         isPublished: false,
       })
       .returning();
-    const rec = serializeGuestReview(created);
-    emitOrderEvent({
-      type: "review_created",
-      tableCode: rec.tableCode,
-      status: String(rec.rating),
-    });
-    return rec;
+    return serializeGuestReview(created);
   }
 
-  const rec = await withLocalLock(async () => {
+  return withLocalLock(async () => {
     const local = await readLocalStore();
     const created: GuestReviewRecord = {
       id: local.nextReviewId++,
@@ -2435,12 +2567,6 @@ export async function createGuestReview(input: {
     await writeLocalStore(local);
     return created;
   });
-  emitOrderEvent({
-    type: "review_created",
-    tableCode: rec.tableCode,
-    status: String(rec.rating),
-  });
-  return rec;
 }
 
 export async function updateGuestReview(
@@ -2637,9 +2763,6 @@ export async function getValidAdminSession(
 ): Promise<StaffSession | null> {
   const db = getDb();
   if (db) {
-    await db
-      .delete(adminSessions)
-      .where(lt(adminSessions.expiresAt, sql`now()`));
     const rows = await db
       .select({
         role: adminSessions.role,
@@ -2671,6 +2794,159 @@ export async function getValidAdminSession(
   return {
     role: match.role ?? "admin",
     staffName: match.staffName ?? "Administrator",
+  };
+}
+
+export async function deleteSessionsByRole(role: StaffRole): Promise<void> {
+  const db = getDb();
+  if (db) {
+    await db.delete(adminSessions).where(eq(adminSessions.role, role));
+    return;
+  }
+
+  await withLocalLock(async () => {
+    const local = await readLocalStore();
+    local.adminSessions = local.adminSessions.filter((s) => s.role !== role);
+    await writeLocalStore(local);
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                Media Assets                                */
+/* -------------------------------------------------------------------------- */
+
+const LOCAL_MEDIA_DIR = path.join(process.cwd(), ".data", "media");
+
+export async function saveMediaAsset(input: {
+  id: string;
+  mimeType: string;
+  dataBase64: string;
+}): Promise<void> {
+  const db = getDb();
+  if (db) {
+    await db.insert(mediaAssets).values({
+      id: input.id,
+      mimeType: input.mimeType,
+      dataBase64: input.dataBase64,
+    });
+    return;
+  }
+
+  await mkdir(LOCAL_MEDIA_DIR, { recursive: true });
+  await writeFile(
+    path.join(LOCAL_MEDIA_DIR, `${input.id}.json`),
+    JSON.stringify(input),
+    "utf8"
+  );
+}
+
+export async function getMediaAsset(
+  id: string
+): Promise<{ mimeType: string; dataBase64: string } | null> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select({
+        mimeType: mediaAssets.mimeType,
+        dataBase64: mediaAssets.dataBase64,
+      })
+      .from(mediaAssets)
+      .where(eq(mediaAssets.id, id))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  try {
+    const raw = await readFile(
+      path.join(LOCAL_MEDIA_DIR, `${id}.json`),
+      "utf8"
+    );
+    const parsed = JSON.parse(raw) as { mimeType?: string; dataBase64?: string };
+    if (parsed.mimeType && parsed.dataBase64) {
+      return { mimeType: parsed.mimeType, dataBase64: parsed.dataBase64 };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteMediaAssetIfUnused(
+  imageUrl: string | null | undefined
+): Promise<void> {
+  if (!imageUrl) return;
+  const match = /^\/api\/media\/([a-zA-Z0-9-]+)$/.exec(imageUrl);
+  if (!match) return;
+  const id = match[1];
+
+  const db = getDb();
+  if (db) {
+    const refs = await db
+      .select({ id: menuItems.id })
+      .from(menuItems)
+      .where(eq(menuItems.imageUrl, imageUrl))
+      .limit(1);
+    if (refs.length > 0) return;
+    await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
+    return;
+  }
+
+  const local = await readLocalStore();
+  if (local.menuItems.some((item) => item.imageUrl === imageUrl)) return;
+  await unlink(path.join(LOCAL_MEDIA_DIR, `${id}.json`)).catch(() => {});
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          Distributed Rate Limiting                         */
+/* -------------------------------------------------------------------------- */
+
+export async function consumeRateLimitDb(
+  key: string,
+  limit: number,
+  windowMs: number
+): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number } | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const safeKey = key.slice(0, 160);
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+  const result = await db.execute(sql`
+    INSERT INTO rate_limit_buckets ("key", "count", "reset_at")
+    VALUES (${safeKey}, 1, now() + (${windowSec} * interval '1 second'))
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE
+        WHEN rate_limit_buckets.reset_at <= now() THEN 1
+        ELSE rate_limit_buckets.count + 1
+      END,
+      "reset_at" = CASE
+        WHEN rate_limit_buckets.reset_at <= now() THEN now() + (${windowSec} * interval '1 second')
+        ELSE rate_limit_buckets.reset_at
+      END
+    RETURNING "count", "reset_at"
+  `);
+
+  const row = (result.rows?.[0] ?? null) as
+    | { count?: number | string; reset_at?: string | Date }
+    | null;
+  if (!row) return null;
+
+  const count = Number(row.count ?? 1);
+  const resetMs = row.reset_at ? new Date(row.reset_at).getTime() : Date.now() + windowMs;
+  const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - Date.now()) / 1000));
+  const allowed = count <= limit;
+
+  if (Math.random() < 0.02) {
+    await db
+      .execute(
+        sql`DELETE FROM rate_limit_buckets WHERE reset_at < now() - interval '1 hour'`
+      )
+      .catch(() => {});
+  }
+
+  return {
+    allowed,
+    remaining: Math.max(0, limit - count),
+    retryAfterSeconds: allowed ? 0 : retryAfterSeconds,
   };
 }
 

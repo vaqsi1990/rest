@@ -1,19 +1,20 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import { getPublicSettings, loadOrderMenuItems } from "@/lib/menu";
 import { formatQuantityLabel } from "@/lib/menu-helpers";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { parseRequestedLines, resolveOrderLines } from "@/lib/resolve-order-items";
-import { createTableOrder, getRawSettings, listMenuItems } from "@/lib/store";
+import { createTableOrder } from "@/lib/store";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`takeaway:${ip}`, 6, 15 * 60 * 1000);
+  const rl = await checkRateLimit(`takeaway:${ip}`, 6, 15 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   }
 
-  const settings = await getRawSettings();
+  const settings = await getPublicSettings();
   if (!settings.takeawayEnabled) {
     return NextResponse.json({ error: "takeaway_disabled" }, { status: 403 });
   }
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
     ? rawLocale
     : routing.defaultLocale;
 
-  const { items: availableMenu } = await listMenuItems({ onlyAvailable: true });
+  const availableMenu = await loadOrderMenuItems();
   const resolved = resolveOrderLines(requestedItems, availableMenu, true);
   if (!resolved.ok) {
     return NextResponse.json(resolved, { status: 400 });
@@ -80,9 +81,11 @@ export async function POST(request: Request) {
     })
     .join("\n");
 
-  void sendTelegramAlert(
-    `🛍 <b>New TAKEAWAY Order</b>\nOrder: <code>${escapeHtml(order.orderNumber)}</code>\nGuest: ${escapeHtml(guestName)} · ${escapeHtml(guestPhone)}\n${linesText}${notes ? `\nNote: <i>${escapeHtml(notes)}</i>` : ""}\nTotal: <b>${order.totalGel} ₾</b>`
-  );
+  after(async () => {
+    await sendTelegramAlert(
+      `🛍 <b>New TAKEAWAY Order</b>\nOrder: <code>${escapeHtml(order.orderNumber)}</code>\nGuest: ${escapeHtml(guestName)} · ${escapeHtml(guestPhone)}\n${linesText}${notes ? `\nNote: <i>${escapeHtml(notes)}</i>` : ""}\nTotal: <b>${order.totalGel} ₾</b>`
+    );
+  });
 
   return NextResponse.json({ ok: true, order }, { status: 201 });
 }

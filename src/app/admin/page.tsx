@@ -43,9 +43,9 @@ async function AdminGate() {
     settings,
   ] = await Promise.all([
     listMenuItems(),
-    listReservations(),
+    listReservations(200),
     listTables(),
-    listTableOrders(),
+    listTableOrders({ limit: 250, includeHistory: true }),
     listServiceRequests(),
     listGuestReviews(false),
     getSettings(),

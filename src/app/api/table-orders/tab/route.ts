@@ -1,21 +1,21 @@
 import { NextResponse } from "next/server";
+import { getPublicSettings, loadTableByToken } from "@/lib/menu";
 import { computeServiceCharge } from "@/lib/menu-helpers";
 import {
-  getRawSettings,
-  getTableByToken,
+  getTableTabVersionTag,
   listActiveUnpaidOrdersForTable,
 } from "@/lib/store";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const qrToken = searchParams.get("token")?.trim() ?? "";
-  const pin = searchParams.get("pin")?.trim() ?? "";
+  const pin = request.headers.get("x-table-pin")?.trim() ?? "";
 
   if (!qrToken) {
     return NextResponse.json({ error: "missing_token" }, { status: 400 });
   }
 
-  const table = await getTableByToken(qrToken);
+  const table = await loadTableByToken(qrToken);
   if (!table || !table.isActive) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
   }
@@ -24,13 +24,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ pinRequired: true, orders: [] });
   }
 
-  const [orders, settings] = await Promise.all([
-    listActiveUnpaidOrdersForTable(table.id),
-    getRawSettings(),
-  ]);
+  const etag = await getTableTabVersionTag(table.id);
+  if (request.headers.get("if-none-match") === etag) {
+    return new NextResponse(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
+    });
+  }
+
+  const orders = await listActiveUnpaidOrdersForTable(table.id);
+  const feePct =
+    orders.length > 0
+      ? orders[0].serviceChargePercent
+      : (await getPublicSettings()).serviceChargePercent;
 
   const subtotal = orders.reduce((acc, o) => acc + Number(o.subtotalGel), 0);
-  const feePct = orders[0]?.serviceChargePercent ?? settings.serviceChargePercent;
   const serviceFee = orders.reduce(
     (acc, o) => acc + Number(o.serviceChargeGel),
     0
@@ -38,15 +49,25 @@ export async function GET(request: Request) {
   const grandTotal = orders.reduce((acc, o) => acc + Number(o.totalGel), 0);
   const fallbackTotals = computeServiceCharge(subtotal, feePct);
 
-  return NextResponse.json({
-    pinRequired: false,
-    orders,
-    summary: {
-      subtotalGel: subtotal.toFixed(2),
-      serviceChargePercent: feePct,
-      serviceChargeGel:
-        orders.length > 0 ? serviceFee.toFixed(2) : fallbackTotals.serviceChargeGel,
-      totalGel: grandTotal.toFixed(2),
+  return NextResponse.json(
+    {
+      pinRequired: false,
+      orders,
+      summary: {
+        subtotalGel: subtotal.toFixed(2),
+        serviceChargePercent: feePct,
+        serviceChargeGel:
+          orders.length > 0
+            ? serviceFee.toFixed(2)
+            : fallbackTotals.serviceChargeGel,
+        totalGel: grandTotal.toFixed(2),
+      },
     },
-  });
+    {
+      headers: {
+        ETag: etag,
+        "Cache-Control": "no-cache",
+      },
+    }
+  );
 }

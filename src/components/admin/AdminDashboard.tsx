@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DIETARY_TAGS,
   formatMenuItemPriceRange,
@@ -318,32 +318,54 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     return () => window.clearInterval(tick);
   }, []);
 
-  // Real-time SSE updates across Admin (+ 5s fallback poll for serverless)
+  const ordersEtagRef = useRef<string | null>(null);
+  const callsEtagRef = useRef<string | null>(null);
+
+  // Visibility-aware polling (Vercel serverless friendly — no long-lived SSE lambdas)
   useEffect(() => {
     const syncLive = () => {
-      fetch("/api/admin/orders", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { orders?: TableOrderRecord[] } | null) => {
-          if (d?.orders) setOrders(d.orders);
-        })
-        .catch(() => {});
-      fetch("/api/admin/service-requests", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { serviceRequests?: ServiceRequestRecord[] } | null) => {
-          if (d?.serviceRequests) setServiceRequests(d.serviceRequests);
-        })
-        .catch(() => {});
+      if (document.visibilityState !== "visible") return;
+      Promise.all([
+        fetch("/api/admin/orders", {
+          cache: "no-store",
+          headers: ordersEtagRef.current
+            ? { "If-None-Match": ordersEtagRef.current }
+            : undefined,
+        }).then(async (r) => {
+          if (r.status === 304 || !r.ok) return;
+          const etag = r.headers.get("etag");
+          if (etag) ordersEtagRef.current = etag;
+          const d = (await r.json()) as { orders?: TableOrderRecord[] };
+          if (d.orders) setOrders(d.orders);
+        }),
+        fetch("/api/admin/service-requests", {
+          cache: "no-store",
+          headers: callsEtagRef.current
+            ? { "If-None-Match": callsEtagRef.current }
+            : undefined,
+        }).then(async (r) => {
+          if (r.status === 304 || !r.ok) return;
+          const etag = r.headers.get("etag");
+          if (etag) callsEtagRef.current = etag;
+          const d = (await r.json()) as {
+            serviceRequests?: ServiceRequestRecord[];
+          };
+          if (d.serviceRequests) setServiceRequests(d.serviceRequests);
+        }),
+      ])
+        .then(() => setSseConnected(true))
+        .catch(() => setSseConnected(false));
     };
 
-    const es = new EventSource("/api/orders/stream");
-    es.addEventListener("connected", () => setSseConnected(true));
-    es.addEventListener("order", syncLive);
-    es.onerror = () => setSseConnected(false);
-
-    const fallback = window.setInterval(syncLive, 5000);
+    const init = window.setTimeout(syncLive, 0);
+    const interval = window.setInterval(syncLive, 5000);
+    document.addEventListener("visibilitychange", syncLive);
+    window.addEventListener("focus", syncLive);
     return () => {
-      es.close();
-      window.clearInterval(fallback);
+      window.clearTimeout(init);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", syncLive);
+      window.removeEventListener("focus", syncLive);
     };
   }, []);
 
@@ -895,12 +917,55 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     }
   }
 
+  async function compressImageForUpload(file: File): Promise<File> {
+    if (file.size <= 350 * 1024) return file;
+    return new Promise((resolve) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        const maxDim = 1000;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            resolve(
+              new File([blob], "dish.jpg", { type: "image/jpeg" })
+            );
+          },
+          "image/jpeg",
+          0.82
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve(file);
+      };
+      img.src = objUrl;
+    });
+  }
+
   async function handleUploadPhoto(file: File) {
     if (!dishDraft) return;
     setUploadingPhoto(true);
     try {
+      const optimized = await compressImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", optimized);
       const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
       const d = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
       if (!res.ok || !d?.url) {
@@ -1055,6 +1120,30 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
             }`}
           >
             {toast.message}
+          </div>
+        )}
+
+        {(!settings.hasCustomAdminPassword ||
+          !settings.hasCustomKitchenPassword) && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+            <p>
+              Security notice: You are still using a default password for{" "}
+              <strong>
+                {!settings.hasCustomAdminPassword && !settings.hasCustomKitchenPassword
+                  ? "Admin and Kitchen"
+                  : !settings.hasCustomAdminPassword
+                    ? "Admin"
+                    : "Kitchen"}
+              </strong>
+              . Change it before launching to customers.
+            </p>
+            <button
+              type="button"
+              onClick={() => setTab("settings")}
+              className="cursor-pointer rounded-[6px] border border-red-300/50 px-3 py-1.5 text-xs uppercase tracking-wider text-red-100 hover:bg-red-400/20"
+            >
+              Change Passwords
+            </button>
           </div>
         )}
 

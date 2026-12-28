@@ -1,15 +1,11 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import { getPublicSettings, loadOrderMenuItems, loadTableByToken } from "@/lib/menu";
 import { formatQuantityLabel } from "@/lib/menu-helpers";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { parseRequestedLines, resolveOrderLines } from "@/lib/resolve-order-items";
-import {
-  createTableOrder,
-  getRawSettings,
-  getTableByToken,
-  listMenuItems,
-} from "@/lib/store";
+import { createTableOrder } from "@/lib/store";
 
 type OrderPayload = {
   qrToken?: unknown;
@@ -22,7 +18,7 @@ type OrderPayload = {
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`table-order:${ip}`, 10, 10 * 60 * 1000);
+  const rl = await checkRateLimit(`table-order:${ip}`, 10, 10 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
@@ -42,7 +38,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_table_token" }, { status: 400 });
   }
 
-  const table = await getTableByToken(qrToken);
+  const table = await loadTableByToken(qrToken);
   if (!table) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
   }
@@ -76,9 +72,9 @@ export async function POST(request: Request) {
     : routing.defaultLocale;
 
   try {
-    const [{ items: availableMenu }, settings] = await Promise.all([
-      listMenuItems({ onlyAvailable: true }),
-      getRawSettings(),
+    const [availableMenu, settings] = await Promise.all([
+      loadOrderMenuItems(),
+      getPublicSettings(),
     ]);
 
     const resolved = resolveOrderLines(requestedItems, availableMenu, true);
@@ -111,11 +107,13 @@ export async function POST(request: Request) {
       })
       .join("\n");
 
-    void sendTelegramAlert(
-      `🛎 <b>New QR Order · Table ${escapeHtml(order.tableCode)}</b>\nOrder: <code>${escapeHtml(order.orderNumber)}</code>\n${linesText}${
-        order.notes ? `\nNote: <i>${escapeHtml(order.notes)}</i>` : ""
-      }\nTotal: <b>${order.totalGel} ₾</b>${order.serviceChargePercent > 0 ? ` (incl. ${order.serviceChargePercent}% service)` : ""}`
-    );
+    after(async () => {
+      await sendTelegramAlert(
+        `🛎 <b>New QR Order · Table ${escapeHtml(order.tableCode)}</b>\nOrder: <code>${escapeHtml(order.orderNumber)}</code>\n${linesText}${
+          order.notes ? `\nNote: <i>${escapeHtml(order.notes)}</i>` : ""
+        }\nTotal: <b>${order.totalGel} ₾</b>${order.serviceChargePercent > 0 ? ` (incl. ${order.serviceChargePercent}% service)` : ""}`
+      );
+    });
 
     return NextResponse.json({ ok: true, order }, { status: 201 });
   } catch (error) {

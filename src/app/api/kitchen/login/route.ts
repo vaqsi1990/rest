@@ -7,7 +7,7 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`kitchen-login:${ip}`, 8, 15 * 60 * 1000);
+  const rl = await checkRateLimit(`kitchen-login:${ip}`, 8, 15 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },

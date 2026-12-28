@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import {
   createContext,
   useCallback,
@@ -7,7 +8,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ReservationModal } from "./ReservationForm";
+
+const ReservationModal = dynamic(
+  () => import("./ReservationForm").then((m) => m.ReservationModal),
+  { ssr: false }
+);
 
 export type ReservationPublicConfig = {
   restaurantName: string;

@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import { getPublicSettings, loadPreorderMenuItems } from "@/lib/menu";
 import {
   escapeHtml,
   sendBookingEmail,
@@ -13,8 +14,6 @@ import {
 import {
   countBookedGuestsNearSlot,
   createReservation,
-  getRawSettings,
-  listMenuItems,
 } from "@/lib/store";
 
 type ReservationPayload = {
@@ -32,7 +31,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`reservation:${ip}`, 5, 15 * 60 * 1000);
+  const rl = await checkRateLimit(`reservation:${ip}`, 5, 15 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
@@ -47,7 +46,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
-  const settings = await getRawSettings();
+  const settings = await getPublicSettings();
   if (!settings.reservationsOpen) {
     return NextResponse.json(
       { error: "reservations_closed" },
@@ -128,10 +127,7 @@ export async function POST(request: Request) {
 
   let resolvedItems: ReturnType<typeof resolveOrderLines>;
   if (requestedItems.length > 0) {
-    const { items: allowedItems } = await listMenuItems({
-      onlyAvailable: true,
-      onlyPreorder: true,
-    });
+    const allowedItems = await loadPreorderMenuItems();
     resolvedItems = resolveOrderLines(requestedItems, allowedItems, false);
     if (!resolvedItems.ok) {
       return NextResponse.json(resolvedItems, { status: 400 });
@@ -153,16 +149,19 @@ export async function POST(request: Request) {
       items: resolvedItems.lines,
     });
 
-    void sendTelegramAlert(
-      `📅 <b>New Reservation Request</b>\nGuest: <b>${escapeHtml(guestName)}</b> (${guests} guests)\nWhen: ${escapeHtml(reservationDate)}\nPhone: ${escapeHtml(phone)}${notes ? `\nNotes: <i>${escapeHtml(notes)}</i>` : ""}${
-        created.items.length > 0 ? `\nPre-order: <b>${created.totalGel} ₾</b>` : ""
-      }`
-    );
-
-    void sendBookingEmail({
-      to: email,
-      subject: `${settings.restaurantName} — Reservation Request Received`,
-      html: `<p>Dear ${escapeHtml(guestName)},</p><p>Thank you for your reservation request for <strong>${guests} guest(s)</strong> on <strong>${escapeHtml(reservationDate)}</strong>.</p><p>Our team will confirm your table shortly.</p><p>— ${escapeHtml(settings.restaurantName)}</p>`,
+    after(async () => {
+      await Promise.allSettled([
+        sendTelegramAlert(
+          `📅 <b>New Reservation Request</b>\nGuest: <b>${escapeHtml(guestName)}</b> (${guests} guests)\nWhen: ${escapeHtml(reservationDate)}\nPhone: ${escapeHtml(phone)}${notes ? `\nNotes: <i>${escapeHtml(notes)}</i>` : ""}${
+            created.items.length > 0 ? `\nPre-order: <b>${created.totalGel} ₾</b>` : ""
+          }`
+        ),
+        sendBookingEmail({
+          to: email,
+          subject: `${settings.restaurantName} — Reservation Request Received`,
+          html: `<p>Dear ${escapeHtml(guestName)},</p><p>Thank you for your reservation request for <strong>${guests} guest(s)</strong> on <strong>${escapeHtml(reservationDate)}</strong>.</p><p>Our team will confirm your table shortly.</p><p>— ${escapeHtml(settings.restaurantName)}</p>`,
+        }),
+      ]);
     });
 
     return NextResponse.json({ ok: true, reservation: created }, { status: 201 });

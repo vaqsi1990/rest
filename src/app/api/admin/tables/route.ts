@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/admin-auth";
 import {
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
 
   try {
     const table = await createTable({ code, name, seats, tablePin, isActive });
+    revalidateTag("tables", { expire: 0 });
     return NextResponse.json({ table }, { status: 201 });
   } catch (error) {
     if (error instanceof DuplicateTableCodeError) {

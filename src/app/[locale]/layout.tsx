@@ -34,20 +34,23 @@ const marck = Marck_Script({
   weight: "400",
   variable: "--font-marck",
   display: "swap",
+  preload: false,
 });
 
 const notoSansGeorgian = Noto_Sans_Georgian({
-  subsets: ["georgian", "latin"],
+  subsets: ["georgian"],
   weight: ["300", "400", "500", "600"],
   variable: "--font-noto-georgian",
   display: "swap",
+  preload: false,
 });
 
 const notoSerifGeorgian = Noto_Serif_Georgian({
-  subsets: ["georgian", "latin"],
+  subsets: ["georgian"],
   weight: ["300", "400", "500", "600"],
   variable: "--font-noto-serif-georgian",
   display: "swap",
+  preload: false,
 });
 
 type Props = {
@@ -87,11 +90,13 @@ export default async function LocaleLayout({ children, params }: Props) {
   setRequestLocale(locale);
   const settings = await getPublicSettings();
 
+  const fontClasses =
+    locale === "ka"
+      ? `${cormorant.variable} ${jost.variable} ${marck.variable} ${notoSansGeorgian.variable} ${notoSerifGeorgian.variable}`
+      : `${cormorant.variable} ${jost.variable} ${marck.variable}`;
+
   return (
-    <html
-      lang={locale}
-      className={`${cormorant.variable} ${jost.variable} ${marck.variable} ${notoSansGeorgian.variable} ${notoSerifGeorgian.variable}`}
-    >
+    <html lang={locale} className={fontClasses}>
       <body className="min-h-screen overflow-x-hidden bg-noir font-sans font-light text-ivory antialiased selection:bg-champagne/30 selection:text-ivory">
         <NextIntlClientProvider>
           <ReservationModalProvider

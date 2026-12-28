@@ -112,6 +112,7 @@ export function KitchenDisplay({
   const seenIdsRef = useRef<Set<number>>(
     new Set(initialOrders.map((o) => o.id))
   );
+  const ordersEtagRef = useRef<string | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   // Stock / 86 drawer
@@ -134,12 +135,27 @@ export function KitchenDisplay({
 
   const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch("/api/kitchen/orders", { cache: "no-store" });
+      const res = await fetch("/api/kitchen/orders", {
+        cache: "no-store",
+        headers: ordersEtagRef.current
+          ? { "If-None-Match": ordersEtagRef.current }
+          : undefined,
+      });
       if (res.status === 401) {
         router.refresh();
         return;
       }
-      if (!res.ok) return;
+      if (res.status === 304) {
+        setSseConnected(true);
+        return;
+      }
+      if (!res.ok) {
+        setSseConnected(false);
+        return;
+      }
+      const etag = res.headers.get("etag");
+      if (etag) ordersEtagRef.current = etag;
+      setSseConnected(true);
       const data = (await res.json()) as { orders: TableOrderRecord[] };
       const hasNew = data.orders.some(
         (o) => o.status === "NEW" && !seenIdsRef.current.has(o.id)
@@ -150,23 +166,25 @@ export function KitchenDisplay({
       seenIdsRef.current = new Set(data.orders.map((o) => o.id));
       setOrders(data.orders);
     } catch {
-      // ignore transient error
+      setSseConnected(false);
     }
   }, [router, soundEnabled]);
 
   useEffect(() => {
-    const es = new EventSource("/api/orders/stream");
-    es.addEventListener("connected", () => setSseConnected(true));
-    es.addEventListener("order", () => {
-      fetchOrders();
-    });
-    es.onerror = () => setSseConnected(false);
-
-    // 4s fallback poll keeps serverless deployments snappy
-    const fallback = window.setInterval(fetchOrders, 4000);
+    const syncIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void fetchOrders();
+      }
+    };
+    const init = window.setTimeout(syncIfVisible, 0);
+    const interval = window.setInterval(syncIfVisible, 4000);
+    document.addEventListener("visibilitychange", syncIfVisible);
+    window.addEventListener("focus", syncIfVisible);
     return () => {
-      es.close();
-      window.clearInterval(fallback);
+      window.clearTimeout(init);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", syncIfVisible);
+      window.removeEventListener("focus", syncIfVisible);
     };
   }, [fetchOrders]);
 

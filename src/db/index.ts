@@ -48,7 +48,12 @@ export function getTxDb(): NeonDatabase<typeof schema> | null {
   }
   const url = process.env.DATABASE_URL!.trim();
   if (!cachedTxDb || cachedTxUrl !== url) {
-    const pool = new Pool({ connectionString: url });
+    const pool = new Pool({
+      connectionString: url,
+      max: 2,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 8000,
+    });
     cachedTxDb = drizzleServerless({ client: pool, schema });
     cachedTxUrl = url;
   }

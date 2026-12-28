@@ -6,11 +6,7 @@ import { Suspense } from "react";
 import { TableOrderClient } from "@/components/TableOrderClient";
 import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
-import {
-  getPublicSettingsDirect,
-  getTableByToken,
-  listMenuItems,
-} from "@/lib/store";
+import { getPublicSettings, loadOrderMenuItems, loadTableByToken } from "@/lib/menu";
 
 function TableOrderLoading() {
   return (
@@ -39,11 +35,11 @@ async function TableOrderGate({
 
   setRequestLocale(locale);
 
-  const [tOrder, table, { items }, settings] = await Promise.all([
+  const [tOrder, table, items, settings] = await Promise.all([
     getTranslations("TableOrder"),
-    getTableByToken(token),
-    listMenuItems({ onlyAvailable: true }),
-    getPublicSettingsDirect(),
+    loadTableByToken(token),
+    loadOrderMenuItems(),
+    getPublicSettings(),
   ]);
 
   if (!table || !table.isActive) {

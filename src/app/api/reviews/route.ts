@@ -1,17 +1,22 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { loadTableByToken } from "@/lib/menu";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { createGuestReview, getTableByToken } from "@/lib/store";
+import { createGuestReview } from "@/lib/store";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`review:${ip}`, 5, 15 * 60 * 1000);
+  const rl = await checkRateLimit(`review:${ip}`, 5, 15 * 60 * 1000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
   }
 
   let body: {
     qrToken?: unknown;
+    pin?: unknown;
     orderId?: unknown;
     guestName?: unknown;
     rating?: unknown;
@@ -29,9 +34,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const table = await getTableByToken(qrToken);
-  if (!table) {
+  const table = await loadTableByToken(qrToken);
+  if (!table || !table.isActive) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
+  }
+
+  if (table.tablePin) {
+    const providedPin =
+      (typeof body.pin === "string" ? body.pin.trim() : "") ||
+      (request.headers.get("x-table-pin")?.trim() ?? "");
+    if (providedPin !== table.tablePin) {
+      return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
+    }
   }
 
   const guestName =
@@ -58,9 +72,11 @@ export async function POST(request: Request) {
   });
 
   if (rating <= 3) {
-    void sendTelegramAlert(
-      `⚠️ <b>Private Guest Feedback (${rating}/5 ⭐)</b>\nTable: ${escapeHtml(table.code)}${guestName ? `\nGuest: ${escapeHtml(guestName)}` : ""}${comment ? `\nComment: <i>${escapeHtml(comment)}</i>` : ""}`
-    );
+    after(async () => {
+      await sendTelegramAlert(
+        `⚠️ <b>Private Guest Feedback (${rating}/5 ⭐)</b>\nTable: ${escapeHtml(table.code)}${guestName ? `\nGuest: ${escapeHtml(guestName)}` : ""}${comment ? `\nComment: <i>${escapeHtml(comment)}</i>` : ""}`
+      );
+    });
   }
 
   return NextResponse.json({ ok: true, review: created }, { status: 201 });

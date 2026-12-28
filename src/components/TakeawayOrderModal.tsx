@@ -77,7 +77,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     let cancelled = false;
-    fetch("/api/menu", { cache: "no-store" })
+    fetch("/api/menu")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { items?: TakeawayMenuItem[] } | null) => {
         if (!cancelled && d?.items) setItems(d.items);
