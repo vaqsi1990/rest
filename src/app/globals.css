@@ -203,6 +203,51 @@ body {
   animation: modal-in 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Readable typography scale across /admin, /kitchen, and /waiter staff panels */
+.staff-panel {
+  font-size: 14px;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+}
+
+.staff-panel .text-\[10px\],
+.staff-panel .text-\[11px\] {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.staff-panel .btn-lux,
+.staff-panel .btn-lux-solid,
+.staff-panel .eyebrow {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+}
+
+@media (min-width: 1024px) {
+  .staff-panel {
+    font-size: 16px;
+    --text-xs: 1rem;
+    --text-xs--line-height: 1.45;
+    --text-sm: 1rem;
+    --text-sm--line-height: 1.5;
+  }
+
+  .staff-panel .text-\[10px\],
+  .staff-panel .text-\[11px\] {
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .staff-panel .btn-lux,
+  .staff-panel .btn-lux-solid,
+  .staff-panel .eyebrow {
+    font-size: 16px;
+    letter-spacing: 0.14em;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-hero-bg,
   .animate-hero-text,

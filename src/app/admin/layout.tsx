@@ -54,7 +54,7 @@ export default function AdminLayout({
       lang="en"
       className={`${cormorant.variable} ${jost.variable} ${notoSansGeorgian.variable} ${notoSerifGeorgian.variable}`}
     >
-      <body className="min-h-screen overflow-x-hidden bg-noir font-sans font-light text-ivory antialiased selection:bg-champagne/30 selection:text-ivory">
+      <body className="staff-panel min-h-screen overflow-x-hidden bg-noir font-sans font-light text-ivory antialiased selection:bg-champagne/30 selection:text-ivory">
         {children}
       </body>
     </html>
