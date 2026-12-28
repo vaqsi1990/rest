@@ -160,6 +160,22 @@ export async function PATCH(request: Request) {
   }
 
   try {
+    if (patch.openingHour !== undefined || patch.closingHour !== undefined) {
+      let nextOpening = patch.openingHour as number | undefined;
+      let nextClosing = patch.closingHour as number | undefined;
+      if (nextOpening === undefined || nextClosing === undefined) {
+        const current = await getSettings();
+        if (nextOpening === undefined) nextOpening = current.openingHour;
+        if (nextClosing === undefined) nextClosing = current.closingHour;
+      }
+      if (nextOpening >= nextClosing) {
+        return NextResponse.json(
+          { error: "invalid_hours_range" },
+          { status: 400 }
+        );
+      }
+    }
+
     const settings = await updateSettings(patch);
     revalidateTag("settings", { expire: 0 });
     revalidatePath("/[locale]", "layout");

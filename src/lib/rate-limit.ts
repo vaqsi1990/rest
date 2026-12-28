@@ -1,4 +1,4 @@
-import { consumeRateLimitDb } from "./store";
+import { consumeRateLimitDb, isRateLimitBlockedDb } from "./store";
 
 type Bucket = {
   hits: number[];
@@ -71,6 +71,25 @@ export async function checkRateLimit(
     console.warn("DB rate limit fallback to memory:", err);
   }
   return checkRateLimitMemory(key, limit, windowMs);
+}
+
+export async function isRateLimitBlocked(
+  key: string,
+  limit: number,
+  windowMs: number
+): Promise<boolean> {
+  try {
+    const dbResult = await isRateLimitBlockedDb(key, limit);
+    if (typeof dbResult === "boolean") return dbResult;
+  } catch (err) {
+    console.warn("DB rate limit check fallback to memory:", err);
+  }
+  const bucket = getStore().get(key);
+  if (!bucket) return false;
+  const cutoff = Date.now() - windowMs;
+  const activeHits = bucket.hits.filter((ts) => ts > cutoff);
+  bucket.hits = activeHits;
+  return activeHits.length >= limit;
 }
 
 export function getClientIp(request: Request): string {

@@ -7,6 +7,7 @@ import {
   cartLineKey,
   formatPrice,
   formatQuantityLabel,
+  isDishCurrentlyAvailable,
   pickLocalizedText,
   pickVariantLabel,
   type MenuItemModifier,
@@ -25,6 +26,8 @@ type TakeawayMenuItem = {
   quickCounts: number[];
   variants: MenuItemVariant[];
   modifiers: MenuItemModifier[];
+  availableFrom?: string | null;
+  availableUntil?: string | null;
   nameKa: string;
   nameRu: string;
   nameEn: string;
@@ -59,6 +62,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
   const locale = useLocale() as AppLocale;
   const t = useTranslations("Takeaway");
   const tMenu = useTranslations("Menu");
+  const tOrder = useTranslations("TableOrder");
   const tRes = useTranslations("Reservation");
 
   const [items, setItems] = useState<TakeawayMenuItem[]>([]);
@@ -76,6 +80,12 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
     let cancelled = false;
     fetch("/api/menu")
       .then((r) => (r.ok ? r.json() : null))
@@ -88,8 +98,9 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
     return () => {
       cancelled = true;
       document.body.style.overflow = prev;
+      document.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [onClose]);
 
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
@@ -159,9 +170,19 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
       });
       const data = (await res.json().catch(() => null)) as {
         order?: { orderNumber: string };
+        error?: string;
+        itemName?: string;
       } | null;
       if (res.status === 429) {
         setError(t("errorRateLimited"));
+        return;
+      }
+      if (data?.error === "dish_outside_schedule") {
+        setError(
+          data.itemName
+            ? `${data.itemName}: ${t("errorGeneric")}`
+            : t("errorGeneric")
+        );
         return;
       }
       if (!res.ok || !data?.order) {
@@ -245,6 +266,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                   }, 0);
                   const unitPrice =
                     (activeVar ? Number(activeVar.priceGel) : Number(item.priceGel)) + delta;
+                  const availableNow = isDishCurrentlyAvailable(item);
 
                   return (
                     <div key={item.id} className="space-y-2 px-4 py-3">
@@ -260,7 +282,14 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                               : ""}
                           </p>
                         </div>
-                        {qty === 0 ? (
+                        {!availableNow ? (
+                          <span className="rounded-[4px] border border-ivory/20 bg-white/5 px-2.5 py-1 text-[11px] text-ivory-dim">
+                            {tOrder("outsideSchedule", {
+                              from: item.availableFrom ?? "",
+                              until: item.availableUntil ?? "",
+                            })}
+                          </span>
+                        ) : qty === 0 ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -323,7 +352,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                         </div>
                       )}
 
-                      {item.quickCounts.length > 0 && (
+                      {availableNow && item.quickCounts.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
                           {item.quickCounts.map((c) => (
                             <button

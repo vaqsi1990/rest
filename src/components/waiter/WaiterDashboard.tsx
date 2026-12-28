@@ -7,6 +7,8 @@ import {
   formatPrice,
   formatQuantityLabel,
   getRestaurantDateYMD,
+  parseRestaurantLocalDateMs,
+  RESTAURANT_TIMEZONE,
 } from "@/lib/menu-helpers";
 import {
   staffActionTypeLabel,
@@ -106,16 +108,21 @@ function playChime() {
 
 function formatClock(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const ms = parseRestaurantLocalDateMs(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function formatDateTime(iso: string | null, locale: "en" | "ka"): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(locale === "ka" ? "ka-GE" : "en-GB", {
+  const ms = parseRestaurantLocalDateMs(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleString(locale === "ka" ? "ka-GE" : "en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
     month: "short",
     day: "2-digit",
     hour: "2-digit",

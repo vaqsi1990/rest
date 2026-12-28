@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { getPublicSettings, loadTableByToken } from "@/lib/menu";
 import { computeServiceCharge } from "@/lib/menu-helpers";
 import {
+  checkRateLimit,
+  getClientIp,
+  isRateLimitBlocked,
+} from "@/lib/rate-limit";
+import {
   getTableTabVersionTag,
   listActiveUnpaidOrdersForTable,
 } from "@/lib/store";
@@ -20,8 +25,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
   }
 
-  if (table.tablePin && pin !== table.tablePin) {
-    return NextResponse.json({ pinRequired: true, orders: [] });
+  if (table.tablePin) {
+    if (!pin) {
+      return NextResponse.json({ pinRequired: true, orders: [] });
+    }
+    const pinKey = `table-pin:${getClientIp(request)}:${table.id}`;
+    if (await isRateLimitBlocked(pinKey, 10, 15 * 60 * 1000)) {
+      return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    }
+    if (pin !== table.tablePin) {
+      const rl = await checkRateLimit(pinKey, 10, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+          { status: 429 }
+        );
+      }
+      return NextResponse.json({ pinRequired: true, orders: [] });
+    }
   }
 
   const etag = await getTableTabVersionTag(table.id);

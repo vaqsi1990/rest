@@ -97,7 +97,7 @@ export async function PATCH(
 
   if (body.guests !== undefined) {
     const n = Number(body.guests);
-    if (!Number.isInteger(n) || n < 1 || n > 50) {
+    if (!Number.isInteger(n) || n < 1 || n > 100) {
       return NextResponse.json({ error: "invalid_guests" }, { status: 400 });
     }
     patch.guests = n;

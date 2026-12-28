@@ -63,21 +63,26 @@ export async function POST(request: Request) {
       ? body.orderId
       : null;
 
-  const created = await createGuestReview({
-    orderId,
-    tableCode: table.code,
-    guestName,
-    rating,
-    comment,
-  });
-
-  if (rating <= 3) {
-    after(async () => {
-      await sendTelegramAlert(
-        `⚠️ <b>Private Guest Feedback (${rating}/5 ⭐)</b>\nTable: ${escapeHtml(table.code)}${guestName ? `\nGuest: ${escapeHtml(guestName)}` : ""}${comment ? `\nComment: <i>${escapeHtml(comment)}</i>` : ""}`
-      );
+  try {
+    const created = await createGuestReview({
+      orderId,
+      tableCode: table.code,
+      guestName,
+      rating,
+      comment,
     });
-  }
 
-  return NextResponse.json({ ok: true, review: created }, { status: 201 });
+    if (rating <= 3) {
+      after(async () => {
+        await sendTelegramAlert(
+          `⚠️ <b>Private Guest Feedback (${rating}/5 ⭐)</b>\nTable: ${escapeHtml(table.code)}${guestName ? `\nGuest: ${escapeHtml(guestName)}` : ""}${comment ? `\nComment: <i>${escapeHtml(comment)}</i>` : ""}`
+        );
+      });
+    }
+
+    return NextResponse.json({ ok: true, review: created }, { status: 201 });
+  } catch (error) {
+    console.error("Failed to create guest review:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

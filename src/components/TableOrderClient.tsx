@@ -332,6 +332,7 @@ export function TableOrderClient({
         }
         setTabOrders(data.orders ?? []);
         setTabSummary(data.summary ?? null);
+        setRecentOrders([]);
       } catch {
         // ignore network hiccup
       }
@@ -386,6 +387,10 @@ export function TableOrderClient({
         headers: { "x-table-pin": candidate },
       }
     );
+    if (res.status === 429) {
+      setPinError(t("errorRateLimited"));
+      return;
+    }
     const data = (await res.json().catch(() => null)) as {
       pinRequired?: boolean;
       orders?: TrackedOrder[];
@@ -400,6 +405,7 @@ export function TableOrderClient({
     tabEtagRef.current = res.headers.get("etag");
     setTabOrders(data?.orders ?? []);
     setTabSummary(data?.summary ?? null);
+    setRecentOrders([]);
     try {
       window.sessionStorage.setItem(pinStorageKey, candidate);
     } catch {

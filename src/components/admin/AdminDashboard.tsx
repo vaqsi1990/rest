@@ -12,6 +12,8 @@ import {
   getMinVariantPrice,
   isNextImageOptimizable,
   normalizeCategory,
+  parseRestaurantLocalDateMs,
+  RESTAURANT_TIMEZONE,
   type DietaryTag,
   type MenuStation,
   type PricingUnit,
@@ -219,9 +221,10 @@ function dishToDraft(item: MenuItemRecord): DishDraft {
 }
 
 function formatDateTime(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("en-GB", {
+  const ms = parseRestaurantLocalDateMs(value);
+  if (Number.isNaN(ms)) return value;
+  return new Date(ms).toLocaleString("en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
     year: "numeric",
     month: "short",
     day: "2-digit",
@@ -232,9 +235,13 @@ function formatDateTime(value: string): string {
 
 function formatClock(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const ms = parseRestaurantLocalDateMs(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function AdminDashboard({
@@ -1016,7 +1023,7 @@ export function AdminDashboard({
         const uploaded = await startUpload([optimized]);
         const utUrl = uploaded?.[0]?.ufsUrl || uploaded?.[0]?.url;
         if (utUrl) {
-          setDishDraft({ ...dishDraft, imageUrl: utUrl });
+          setDishDraft((prev) => (prev ? { ...prev, imageUrl: utUrl } : prev));
           showToast("success", "Dish photo uploaded to UploadThing.");
           return;
         }
@@ -1032,7 +1039,7 @@ export function AdminDashboard({
         showToast("error", d?.message ?? "Photo upload failed.");
         return;
       }
-      setDishDraft({ ...dishDraft, imageUrl: d.url });
+      setDishDraft((prev) => (prev ? { ...prev, imageUrl: d.url! } : prev));
       showToast("success", "Dish photo uploaded.");
     } finally {
       setUploadingPhoto(false);

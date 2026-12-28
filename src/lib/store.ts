@@ -38,6 +38,7 @@ import {
   computeServiceCharge,
   normalizePricingUnit,
   normalizeStation,
+  parseRestaurantLocalDateMs,
   sanitizeDietaryTags,
   sanitizeStoredModifiers,
   sanitizeStoredQuickCounts,
@@ -1450,7 +1451,7 @@ export async function countBookedGuestsNearSlot(
   reservationDate: string,
   windowHours = 2
 ): Promise<number> {
-  const targetMs = new Date(reservationDate).getTime();
+  const targetMs = parseRestaurantLocalDateMs(reservationDate);
   if (Number.isNaN(targetMs)) return 0;
   const windowMs = windowHours * 60 * 60 * 1000;
 
@@ -1481,7 +1482,7 @@ export async function countBookedGuestsNearSlot(
 
     let sum = 0;
     for (const r of rows) {
-      const ms = new Date(r.reservationDate).getTime();
+      const ms = parseRestaurantLocalDateMs(r.reservationDate);
       if (Number.isNaN(ms)) continue;
       if (Math.abs(ms - targetMs) < windowMs) {
         sum += r.guests;
@@ -1494,7 +1495,7 @@ export async function countBookedGuestsNearSlot(
   let sum = 0;
   for (const r of local.reservations) {
     if (r.status === "cancelled" || r.status === "completed") continue;
-    const ms = new Date(r.reservationDate).getTime();
+    const ms = parseRestaurantLocalDateMs(r.reservationDate);
     if (Number.isNaN(ms)) continue;
     if (Math.abs(ms - targetMs) < windowMs) {
       sum += r.guests;
@@ -2675,13 +2676,22 @@ export async function createServiceRequest(input: {
 }
 
 export async function resolveServiceRequest(
-  id: number
+  id: number,
+  resolvedByName?: string | null
 ): Promise<ServiceRequestRecord | null> {
+  const cleanName =
+    typeof resolvedByName === "string" && resolvedByName.trim().length > 0
+      ? resolvedByName.trim().slice(0, 80)
+      : null;
   const db = getDb();
   if (db) {
     const [updated] = await db
       .update(serviceRequests)
-      .set({ status: "RESOLVED", resolvedAt: new Date() })
+      .set({
+        status: "RESOLVED",
+        resolvedAt: new Date(),
+        ...(cleanName ? { resolvedByName: cleanName } : {}),
+      })
       .where(eq(serviceRequests.id, id))
       .returning();
     return updated ? serializeServiceRequest(updated) : null;
@@ -2695,6 +2705,7 @@ export async function resolveServiceRequest(
       ...local.serviceRequests[idx],
       status: "RESOLVED",
       resolvedAt: nowIso(),
+      ...(cleanName ? { resolvedByName: cleanName } : {}),
     };
     local.serviceRequests[idx] = updated;
     await writeLocalStore(local);
@@ -3904,6 +3915,28 @@ export async function consumeRateLimitDb(
     remaining: Math.max(0, limit - count),
     retryAfterSeconds: allowed ? 0 : retryAfterSeconds,
   };
+}
+
+export async function isRateLimitBlockedDb(
+  key: string,
+  limit: number
+): Promise<boolean | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const safeKey = key.slice(0, 160);
+  const result = await db.execute(sql`
+    SELECT "count", "reset_at"
+    FROM rate_limit_buckets
+    WHERE "key" = ${safeKey}
+    LIMIT 1
+  `);
+  const row = (result.rows?.[0] ?? null) as
+    | { count?: number | string; reset_at?: string | Date }
+    | null;
+  if (!row) return false;
+  const resetMs = row.reset_at ? new Date(row.reset_at).getTime() : 0;
+  return resetMs > Date.now() && Number(row.count ?? 0) >= limit;
 }
 
 export async function hasValidAdminSession(

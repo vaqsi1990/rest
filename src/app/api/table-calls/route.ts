@@ -55,25 +55,30 @@ export async function POST(request: Request) {
       ? body.note.trim().slice(0, 240)
       : null;
 
-  const created = await createServiceRequest({
-    tableId: table.id,
-    tableCode: table.code,
-    tableName: table.name,
-    type,
-    note,
-  });
+  try {
+    const created = await createServiceRequest({
+      tableId: table.id,
+      tableCode: table.code,
+      tableName: table.name,
+      type,
+      note,
+    });
 
-  const label =
-    type === "CALL_WAITER"
-      ? "Waiter Called"
-      : type === "REQUEST_BILL_CARD"
-        ? "Bill Requested (CARD)"
-        : "Bill Requested (CASH)";
-  after(async () => {
-    await sendTelegramAlert(
-      `🔔 <b>${label}</b>\nTable: <b>${escapeHtml(table.code)}</b> (${escapeHtml(table.name)})${note ? `\nNote: <i>${escapeHtml(note)}</i>` : ""}`
-    );
-  });
+    const label =
+      type === "CALL_WAITER"
+        ? "Waiter Called"
+        : type === "REQUEST_BILL_CARD"
+          ? "Bill Requested (CARD)"
+          : "Bill Requested (CASH)";
+    after(async () => {
+      await sendTelegramAlert(
+        `🔔 <b>${label}</b>\nTable: <b>${escapeHtml(table.code)}</b> (${escapeHtml(table.name)})${note ? `\nNote: <i>${escapeHtml(note)}</i>` : ""}`
+      );
+    });
 
-  return NextResponse.json({ ok: true, serviceRequest: created }, { status: 201 });
+    return NextResponse.json({ ok: true, serviceRequest: created }, { status: 201 });
+  } catch (error) {
+    console.error("Failed to create service request:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

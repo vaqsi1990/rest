@@ -3,7 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StaffLangToggle } from "@/components/StaffLangToggle";
-import { formatQuantityLabel } from "@/lib/menu-helpers";
+import {
+  formatQuantityLabel,
+  parseRestaurantLocalDateMs,
+  RESTAURANT_TIMEZONE,
+} from "@/lib/menu-helpers";
 import { getOrderDelayInfo } from "@/lib/order-workflow";
 import {
   staffCategoryLabel,
@@ -55,9 +59,13 @@ function playChime() {
 
 function formatClock(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const ms = parseRestaurantLocalDateMs(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    timeZone: RESTAURANT_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function printKitchenTicket(

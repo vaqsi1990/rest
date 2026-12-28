@@ -40,7 +40,11 @@ function sanitizeImageUrl(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const v = raw.trim();
   if (!v) return null;
-  if (v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://")) {
+  if (
+    (v.startsWith("/") && !v.startsWith("//")) ||
+    v.startsWith("https://") ||
+    v.startsWith("http://")
+  ) {
     return v.slice(0, 500);
   }
   return null;
