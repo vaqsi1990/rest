@@ -87,6 +87,8 @@ export async function POST(request: Request) {
       priceGel: priceNum.toFixed(2),
       isFeatured: Boolean(body.isFeatured),
       isAvailable: body.isAvailable === undefined ? true : Boolean(body.isAvailable),
+      allowPreorder:
+        body.allowPreorder === undefined ? true : Boolean(body.allowPreorder),
       sortOrder: sortOrderNum,
       nameEn,
       nameKa,

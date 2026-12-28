@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
-import { createReservation, getSettings } from "@/lib/store";
+import {
+  createReservation,
+  getSettings,
+  listMenuItems,
+  type ReservationItemInput,
+} from "@/lib/store";
 
 type ReservationPayload = {
   guestName?: unknown;
@@ -10,9 +15,41 @@ type ReservationPayload = {
   reservationDate?: unknown;
   notes?: unknown;
   locale?: unknown;
+  items?: unknown;
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseRequestedItems(
+  raw: unknown
+): { menuItemId: number; quantity: number }[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 30) return null;
+
+  const merged = new Map<number, number>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") return null;
+    const obj = entry as { menuItemId?: unknown; quantity?: unknown };
+    const menuItemId = Number(obj.menuItemId);
+    const quantity = Number(obj.quantity);
+    if (
+      !Number.isInteger(menuItemId) ||
+      menuItemId <= 0 ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 20
+    ) {
+      return null;
+    }
+    const nextQty = Math.min(20, (merged.get(menuItemId) ?? 0) + quantity);
+    merged.set(menuItemId, nextQty);
+  }
+
+  return Array.from(merged.entries()).map(([menuItemId, quantity]) => ({
+    menuItemId,
+    quantity,
+  }));
+}
 
 export async function POST(request: Request) {
   let body: ReservationPayload;
@@ -49,6 +86,11 @@ export async function POST(request: Request) {
     ? rawLocale
     : routing.defaultLocale;
 
+  const requestedItems = parseRequestedItems(body.items);
+  if (requestedItems === null) {
+    return NextResponse.json({ error: "invalid_menu_items" }, { status: 400 });
+  }
+
   const maxGuests = Math.min(50, Math.max(1, settings.maxPartySize));
 
   if (
@@ -68,6 +110,39 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
+  const resolvedItems: ReservationItemInput[] = [];
+  if (requestedItems.length > 0) {
+    try {
+      const { items: allowedItems } = await listMenuItems({
+        onlyAvailable: true,
+        onlyPreorder: true,
+      });
+      const byId = new Map(allowedItems.map((item) => [item.id, item]));
+
+      for (const req of requestedItems) {
+        const match = byId.get(req.menuItemId);
+        if (!match) {
+          return NextResponse.json(
+            { error: "invalid_menu_items" },
+            { status: 400 }
+          );
+        }
+        resolvedItems.push({
+          menuItemId: match.id,
+          slug: match.slug,
+          itemNameEn: match.nameEn,
+          itemNameKa: match.nameKa,
+          itemNameRu: match.nameRu,
+          unitPriceGel: match.priceGel,
+          quantity: req.quantity,
+        });
+      }
+    } catch (error) {
+      console.error("Failed to validate menu items:", error);
+      return NextResponse.json({ error: "database_error" }, { status: 500 });
+    }
+  }
+
   try {
     const created = await createReservation({
       guestName,
@@ -78,6 +153,7 @@ export async function POST(request: Request) {
       notes,
       locale,
       status: "pending",
+      items: resolvedItems,
     });
 
     return NextResponse.json({ ok: true, reservation: created }, { status: 201 });

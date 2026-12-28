@@ -5,10 +5,42 @@ import { requireAdminApi } from "@/lib/admin-auth";
 import {
   createReservation,
   getStorageMode,
+  listMenuItems,
   listReservations,
+  type ReservationItemInput,
 } from "@/lib/store";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseRequestedItems(
+  raw: unknown
+): { menuItemId: number; quantity: number }[] | null {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 30) return null;
+
+  const merged = new Map<number, number>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") return null;
+    const obj = entry as { menuItemId?: unknown; quantity?: unknown };
+    const menuItemId = Number(obj.menuItemId);
+    const quantity = Number(obj.quantity);
+    if (
+      !Number.isInteger(menuItemId) ||
+      menuItemId <= 0 ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 20
+    ) {
+      return null;
+    }
+    merged.set(menuItemId, Math.min(20, (merged.get(menuItemId) ?? 0) + quantity));
+  }
+
+  return Array.from(merged.entries()).map(([menuItemId, quantity]) => ({
+    menuItemId,
+    quantity,
+  }));
+}
 
 export async function GET() {
   const denied = await requireAdminApi();
@@ -64,6 +96,11 @@ export async function POST(request: Request) {
     ? (rawStatus as ReservationStatus)
     : "confirmed";
 
+  const requestedItems = parseRequestedItems(body.items);
+  if (requestedItems === null) {
+    return NextResponse.json({ error: "invalid_menu_items" }, { status: 400 });
+  }
+
   if (
     guestName.length < 2 ||
     guestName.length > 120 ||
@@ -81,6 +118,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
+  const resolvedItems: ReservationItemInput[] = [];
+  if (requestedItems.length > 0) {
+    const { items: allItems } = await listMenuItems();
+    const byId = new Map(allItems.map((item) => [item.id, item]));
+    for (const req of requestedItems) {
+      const match = byId.get(req.menuItemId);
+      if (!match) {
+        return NextResponse.json(
+          { error: "invalid_menu_items" },
+          { status: 400 }
+        );
+      }
+      resolvedItems.push({
+        menuItemId: match.id,
+        slug: match.slug,
+        itemNameEn: match.nameEn,
+        itemNameKa: match.nameKa,
+        itemNameRu: match.nameRu,
+        unitPriceGel: match.priceGel,
+        quantity: req.quantity,
+      });
+    }
+  }
+
   try {
     const reservation = await createReservation({
       guestName,
@@ -93,6 +154,7 @@ export async function POST(request: Request) {
       status,
       tableNumber,
       internalNotes,
+      items: resolvedItems,
     });
     return NextResponse.json({ reservation }, { status: 201 });
   } catch (error) {

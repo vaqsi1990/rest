@@ -9,7 +9,12 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-export const MENU_CATEGORIES = ["starters", "mains", "desserts", "drinks"] as const;
+export const MENU_CATEGORIES = [
+  "starters",
+  "mains",
+  "desserts",
+  "drinks",
+] as const;
 export type MenuCategory = (typeof MENU_CATEGORIES)[number];
 
 export const RESERVATION_STATUSES = [
@@ -21,6 +26,16 @@ export const RESERVATION_STATUSES = [
 ] as const;
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
 
+export const ORDER_STATUSES = [
+  "new",
+  "preparing",
+  "ready",
+  "served",
+  "paid",
+  "cancelled",
+] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
 export const menuItems = pgTable("menu_items", {
   id: serial("id").primaryKey(),
   slug: varchar("slug", { length: 120 }).notNull().unique(),
@@ -28,6 +43,7 @@ export const menuItems = pgTable("menu_items", {
   priceGel: numeric("price_gel", { precision: 10, scale: 2 }).notNull(),
   isFeatured: boolean("is_featured").default(false).notNull(),
   isAvailable: boolean("is_available").default(true).notNull(),
+  allowPreorder: boolean("allow_preorder").default(true).notNull(),
   sortOrder: integer("sort_order").default(0).notNull(),
   nameKa: text("name_ka").notNull(),
   nameRu: text("name_ru").notNull(),
@@ -53,6 +69,68 @@ export const reservations = pgTable("reservations", {
   internalNotes: text("internal_notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const reservationItems = pgTable("reservation_items", {
+  id: serial("id").primaryKey(),
+  reservationId: integer("reservation_id")
+    .notNull()
+    .references(() => reservations.id, { onDelete: "cascade" }),
+  menuItemId: integer("menu_item_id").references(() => menuItems.id, {
+    onDelete: "set null",
+  }),
+  slug: varchar("slug", { length: 120 }).notNull(),
+  itemNameEn: text("item_name_en").notNull(),
+  itemNameKa: text("item_name_ka").notNull(),
+  itemNameRu: text("item_name_ru").notNull(),
+  unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
+  quantity: integer("quantity").default(1).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const restaurantTables = pgTable("restaurant_tables", {
+  id: serial("id").primaryKey(),
+  code: varchar("code", { length: 30 }).notNull().unique(),
+  name: varchar("name", { length: 80 }).notNull(),
+  seats: integer("seats").default(4).notNull(),
+  qrToken: varchar("qr_token", { length: 64 }).notNull().unique(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const tableOrders = pgTable("table_orders", {
+  id: serial("id").primaryKey(),
+  orderNumber: varchar("order_number", { length: 24 }).notNull().unique(),
+  tableId: integer("table_id").references(() => restaurantTables.id, {
+    onDelete: "set null",
+  }),
+  tableCode: varchar("table_code", { length: 30 }).notNull(),
+  tableName: varchar("table_name", { length: 80 }).notNull(),
+  guestName: varchar("guest_name", { length: 120 }),
+  notes: text("notes"),
+  locale: varchar("locale", { length: 5 }).default("ka").notNull(),
+  status: varchar("status", { length: 24 }).default("new").notNull(),
+  totalGel: numeric("total_gel", { precision: 10, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const tableOrderItems = pgTable("table_order_items", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id")
+    .notNull()
+    .references(() => tableOrders.id, { onDelete: "cascade" }),
+  menuItemId: integer("menu_item_id").references(() => menuItems.id, {
+    onDelete: "set null",
+  }),
+  slug: varchar("slug", { length: 120 }).notNull(),
+  itemNameEn: text("item_name_en").notNull(),
+  itemNameKa: text("item_name_ka").notNull(),
+  itemNameRu: text("item_name_ru").notNull(),
+  unitPriceGel: numeric("unit_price_gel", { precision: 10, scale: 2 }).notNull(),
+  quantity: integer("quantity").default(1).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const restaurantSettings = pgTable("restaurant_settings", {
@@ -98,6 +176,14 @@ export type MenuItem = typeof menuItems.$inferSelect;
 export type NewMenuItem = typeof menuItems.$inferInsert;
 export type Reservation = typeof reservations.$inferSelect;
 export type NewReservation = typeof reservations.$inferInsert;
+export type ReservationItem = typeof reservationItems.$inferSelect;
+export type NewReservationItem = typeof reservationItems.$inferInsert;
+export type RestaurantTable = typeof restaurantTables.$inferSelect;
+export type NewRestaurantTable = typeof restaurantTables.$inferInsert;
+export type TableOrder = typeof tableOrders.$inferSelect;
+export type NewTableOrder = typeof tableOrders.$inferInsert;
+export type TableOrderItem = typeof tableOrderItems.$inferSelect;
+export type NewTableOrderItem = typeof tableOrderItems.$inferInsert;
 export type RestaurantSettings = typeof restaurantSettings.$inferSelect;
 export type NewRestaurantSettings = typeof restaurantSettings.$inferInsert;
 export type AdminSession = typeof adminSessions.$inferSelect;

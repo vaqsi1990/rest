@@ -72,6 +72,8 @@ export async function PATCH(
   if (body.isFeatured !== undefined) patch.isFeatured = Boolean(body.isFeatured);
   if (body.isAvailable !== undefined)
     patch.isAvailable = Boolean(body.isAvailable);
+  if (body.allowPreorder !== undefined)
+    patch.allowPreorder = Boolean(body.allowPreorder);
 
   if (body.sortOrder !== undefined) {
     const n = Number(body.sortOrder);

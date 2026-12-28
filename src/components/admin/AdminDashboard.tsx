@@ -2,20 +2,31 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
   MenuItemRecord,
   ReservationRecord,
   RestaurantSettingsRecord,
   StorageMode,
+  TableOrderRecord,
+  TableRecord,
 } from "@/lib/store";
+import { TablesManager } from "./TablesManager";
 
-type TabKey = "overview" | "reservations" | "menu" | "settings";
+type TabKey =
+  | "overview"
+  | "orders"
+  | "tables"
+  | "reservations"
+  | "menu"
+  | "settings";
 
 type InitialData = {
   storage: StorageMode;
   menuItems: MenuItemRecord[];
   reservations: ReservationRecord[];
+  tables: TableRecord[];
+  orders: TableOrderRecord[];
   settings: RestaurantSettingsRecord;
 };
 
@@ -29,12 +40,29 @@ const STATUSES = [
   "completed",
   "cancelled",
 ] as const;
+const ORDER_STATUSES = [
+  "new",
+  "preparing",
+  "ready",
+  "served",
+  "paid",
+  "cancelled",
+] as const;
 
 const STATUS_STYLES: Record<string, string> = {
   pending: "border-champagne/50 bg-champagne/15 text-champagne-light",
   confirmed: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
   seated: "border-sky-400/40 bg-sky-500/15 text-sky-200",
   completed: "border-ivory/25 bg-white/5 text-ivory/75",
+  cancelled: "border-red-400/35 bg-red-500/15 text-red-200",
+};
+
+const ORDER_STATUS_STYLES: Record<string, string> = {
+  new: "border-champagne/60 bg-champagne/20 text-champagne-light",
+  preparing: "border-sky-400/45 bg-sky-500/15 text-sky-200",
+  ready: "border-emerald-400/50 bg-emerald-500/20 text-emerald-200",
+  served: "border-ivory/25 bg-white/5 text-ivory/80",
+  paid: "border-emerald-300/30 bg-emerald-900/20 text-emerald-100",
   cancelled: "border-red-400/35 bg-red-500/15 text-red-200",
 };
 
@@ -46,6 +74,7 @@ type DishDraft = {
   sortOrder: string;
   isFeatured: boolean;
   isAvailable: boolean;
+  allowPreorder: boolean;
   nameEn: string;
   nameKa: string;
   nameRu: string;
@@ -62,6 +91,7 @@ function emptyDishDraft(nextSortOrder: number): DishDraft {
     sortOrder: String(nextSortOrder),
     isFeatured: false,
     isAvailable: true,
+    allowPreorder: true,
     nameEn: "",
     nameKa: "",
     nameRu: "",
@@ -80,6 +110,7 @@ function dishToDraft(item: MenuItemRecord): DishDraft {
     sortOrder: String(item.sortOrder),
     isFeatured: item.isFeatured,
     isAvailable: item.isAvailable,
+    allowPreorder: item.allowPreorder,
     nameEn: item.nameEn,
     nameKa: item.nameKa,
     nameRu: item.nameRu,
@@ -111,6 +142,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const [reservations, setReservations] = useState<ReservationRecord[]>(
     initialData.reservations
   );
+  const [tables, setTables] = useState<TableRecord[]>(initialData.tables);
+  const [orders, setOrders] = useState<TableOrderRecord[]>(initialData.orders);
   const [settings, setSettings] = useState<RestaurantSettingsRecord>(
     initialData.settings
   );
@@ -118,6 +151,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Filters
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
+  const [orderTableFilter, setOrderTableFilter] = useState<string>("all");
+  const [orderQuery, setOrderQuery] = useState("");
   const [resFilter, setResFilter] = useState<string>("all");
   const [resQuery, setResQuery] = useState("");
   const [menuFilter, setMenuFilter] = useState<string>("all");
@@ -140,12 +176,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     internalNotes: "",
   });
 
-  // Inline reservation edits (tableNumber / internalNotes)
+  // Inline reservation edits
   const [resEdits, setResEdits] = useState<
     Record<number, { tableNumber: string; internalNotes: string }>
   >({});
 
-  // Settings draft
+  // Settings
   const [savingSettings, setSavingSettings] = useState(false);
 
   function showToast(type: "success" | "error", message: string) {
@@ -155,8 +191,8 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
     }, 3800);
   }
 
-  async function refreshAll() {
-    setIsRefreshing(true);
+  async function refreshAll(silent = false) {
+    if (!silent) setIsRefreshing(true);
     try {
       const res = await fetch("/api/admin/overview", { cache: "no-store" });
       if (res.status === 401) {
@@ -168,14 +204,30 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       setStorage(data.storage);
       setMenuItems(data.menuItems);
       setReservations(data.reservations);
+      setTables(data.tables);
+      setOrders(data.orders);
       setSettings(data.settings);
-      showToast("success", "Data refreshed.");
+      if (!silent) showToast("success", "Data refreshed.");
     } catch {
-      showToast("error", "Could not refresh data.");
+      if (!silent) showToast("error", "Could not refresh data.");
     } finally {
-      setIsRefreshing(false);
+      if (!silent) setIsRefreshing(false);
     }
   }
+
+  // Auto-refresh orders every 10s when viewing Orders tab
+  useEffect(() => {
+    if (tab !== "orders") return;
+    const id = window.setInterval(() => {
+      fetch("/api/admin/orders", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { orders?: TableOrderRecord[] } | null) => {
+          if (d?.orders) setOrders(d.orders);
+        })
+        .catch(() => {});
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [tab]);
 
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST" });
@@ -185,21 +237,48 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   /* ------------------------------ Derived stats ----------------------------- */
 
   const stats = useMemo(() => {
-    const pendingRes = reservations.filter((r) => r.status === "pending").length;
-    const confirmedRes = reservations.filter(
-      (r) => r.status === "confirmed" || r.status === "seated"
+    const activeOrders = orders.filter(
+      (o) =>
+        o.status === "new" || o.status === "preparing" || o.status === "ready"
     ).length;
+    const newOrders = orders.filter((o) => o.status === "new").length;
+    const orderRevenue = orders
+      .filter((o) => o.status !== "cancelled")
+      .reduce((sum, o) => sum + Number(o.totalGel), 0)
+      .toFixed(2);
+    const pendingRes = reservations.filter((r) => r.status === "pending").length;
     const availableMenu = menuItems.filter((m) => m.isAvailable).length;
-    const featuredMenu = menuItems.filter((m) => m.isFeatured).length;
+    const activeTables = tables.filter((t) => t.isActive).length;
     return {
+      totalOrders: orders.length,
+      activeOrders,
+      newOrders,
+      orderRevenue,
       totalRes: reservations.length,
       pendingRes,
-      confirmedRes,
       totalMenu: menuItems.length,
       availableMenu,
-      featuredMenu,
+      totalTables: tables.length,
+      activeTables,
     };
-  }, [reservations, menuItems]);
+  }, [orders, reservations, menuItems, tables]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderQuery.trim().toLowerCase();
+    return orders.filter((o) => {
+      const stOk = orderStatusFilter === "all" || o.status === orderStatusFilter;
+      const tblOk =
+        orderTableFilter === "all" || o.tableCode === orderTableFilter;
+      const qOk =
+        !q ||
+        o.orderNumber.toLowerCase().includes(q) ||
+        o.tableCode.toLowerCase().includes(q) ||
+        o.tableName.toLowerCase().includes(q) ||
+        (o.guestName ?? "").toLowerCase().includes(q) ||
+        o.items.some((it) => it.itemNameEn.toLowerCase().includes(q));
+      return stOk && tblOk && qOk;
+    });
+  }, [orders, orderStatusFilter, orderTableFilter, orderQuery]);
 
   const filteredReservations = useMemo(() => {
     const q = resQuery.trim().toLowerCase();
@@ -228,6 +307,47 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       return catOk && queryOk;
     });
   }, [menuItems, menuFilter, menuQuery]);
+
+  /* ------------------------------- Order CRUD ------------------------------- */
+
+  async function patchOrderStatus(id: number, status: string) {
+    try {
+      const res = await fetch(`/api/admin/orders/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+      if (!res.ok) throw new Error("Failed");
+      const data = (await res.json()) as { order: TableOrderRecord };
+      setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
+      showToast("success", `Order marked ${status}.`);
+    } catch {
+      showToast("error", "Could not update order status.");
+    }
+  }
+
+  async function handleDeleteOrder(order: TableOrderRecord) {
+    if (!window.confirm(`Delete order ${order.orderNumber} from Table ${order.tableCode}?`))
+      return;
+    try {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+      if (!res.ok) throw new Error("Failed");
+      setOrders((prev) => prev.filter((o) => o.id !== order.id));
+      showToast("success", `Order ${order.orderNumber} deleted.`);
+    } catch {
+      showToast("error", "Could not delete order.");
+    }
+  }
 
   /* ---------------------------- Reservation CRUD ---------------------------- */
 
@@ -293,7 +413,6 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       }
       const data = (await res.json().catch(() => null)) as {
         reservation?: ReservationRecord;
-        error?: string;
       } | null;
       if (!res.ok || !data?.reservation) {
         showToast("error", "Please fill out all required booking fields.");
@@ -324,7 +443,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
   async function toggleDishFlag(
     item: MenuItemRecord,
-    field: "isAvailable" | "isFeatured"
+    field: "isAvailable" | "isFeatured" | "allowPreorder"
   ) {
     try {
       const res = await fetch(`/api/admin/menu/${item.id}`, {
@@ -345,7 +464,9 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         "success",
         field === "isAvailable"
           ? `${item.nameEn} marked ${data.item.isAvailable ? "available" : "hidden"}.`
-          : `${item.nameEn} ${data.item.isFeatured ? "featured" : "unfeatured"}.`
+          : field === "isFeatured"
+            ? `${item.nameEn} ${data.item.isFeatured ? "featured" : "unfeatured"}.`
+            : `${item.nameEn} ${data.item.allowPreorder ? "enabled" : "disabled"} for pre-order.`
       );
     } catch {
       showToast("error", "Could not update dish.");
@@ -379,7 +500,6 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
       }
       const data = (await res.json().catch(() => null)) as {
         item?: MenuItemRecord;
-        error?: string;
       } | null;
       if (res.status === 409) {
         showToast("error", "A dish with that slug already exists.");
@@ -470,6 +590,12 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
   const tabs: { key: TabKey; label: string; count?: number }[] = [
     { key: "overview", label: "Overview" },
     {
+      key: "orders",
+      label: "Orders",
+      count: stats.activeOrders > 0 ? stats.activeOrders : undefined,
+    },
+    { key: "tables", label: "Tables & QR", count: stats.totalTables },
+    {
       key: "reservations",
       label: "Reservations",
       count: stats.pendingRes > 0 ? stats.pendingRes : undefined,
@@ -495,7 +621,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span
               className={`inline-flex items-center gap-2 rounded-[6px] border px-3 py-1.5 text-xs tracking-wider ${
                 storage === "neon"
@@ -511,9 +637,17 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
               {storage === "neon" ? "Neon PostgreSQL" : "Local Dev Store"}
             </span>
 
+            <Link
+              href="/kitchen"
+              target="_blank"
+              className="rounded-[6px] border border-champagne/40 bg-champagne/10 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-champagne-light transition-colors hover:bg-champagne hover:text-noir"
+            >
+              Kitchen ↗
+            </Link>
+
             <button
               type="button"
-              onClick={refreshAll}
+              onClick={() => refreshAll(false)}
               disabled={isRefreshing}
               className="cursor-pointer rounded-[6px] border border-champagne/25 px-3.5 py-2 text-xs uppercase tracking-[0.16em] text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light disabled:opacity-50"
             >
@@ -538,7 +672,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
           </div>
         </div>
 
-        {/* Navigation Tabs */}
+        {/* Tabs */}
         <div className="mx-auto flex max-w-7xl gap-6 overflow-x-auto px-4 sm:px-6 lg:px-8">
           {tabs.map((item) => {
             const active = tab === item.key;
@@ -568,23 +702,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-        {storage === "local" && (
-          <div className="mb-8 rounded-[6px] border border-champagne/25 bg-noir-2 px-5 py-3.5 text-sm text-ivory/80">
-            Running on persistent local storage (
-            <code className="text-champagne-light">.data/local-store.json</code>
-            ). Add your Neon{" "}
-            <code className="text-champagne-light">DATABASE_URL</code> in{" "}
-            <code className="text-champagne-light">.env.local</code> and run{" "}
-            <code className="text-champagne-light">
-              npm run db:push &amp;&amp; npm run db:seed
-            </code>{" "}
-            to switch to PostgreSQL.
-          </div>
-        )}
-
-        {/* Toast */}
         {toast && (
           <div
             role="status"
@@ -600,8 +718,38 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
 
         {/* -------------------------------- OVERVIEW -------------------------------- */}
         {tab === "overview" && (
-          <div className="space-y-10">
+          <div className="space-y-8">
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
+                <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
+                  Active Table Orders
+                </p>
+                <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
+                  {stats.activeOrders}
+                  <span className="text-xl text-ivory/40">
+                    {" "}
+                    / {stats.totalOrders}
+                  </span>
+                </p>
+                <p className="mt-2 text-sm text-ivory/70">
+                  {stats.newOrders} new · {stats.orderRevenue} ₾ total
+                </p>
+              </div>
+
+              <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
+                <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
+                  QR Tables
+                </p>
+                <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
+                  {stats.activeTables}
+                  <span className="text-xl text-ivory/40">
+                    {" "}
+                    / {stats.totalTables}
+                  </span>
+                </p>
+                <p className="mt-2 text-sm text-ivory/70">Accepting scans</p>
+              </div>
+
               <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
                 <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
                   Reservations
@@ -610,7 +758,7 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                   {stats.totalRes}
                 </p>
                 <p className="mt-2 text-sm text-ivory/70">
-                  {stats.pendingRes} pending · {stats.confirmedRes} confirmed
+                  {stats.pendingRes} pending · max {settings.maxPartySize} guests
                 </p>
               </div>
 
@@ -627,124 +775,274 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                 </p>
                 <p className="mt-2 text-sm text-ivory/70">Visible on site</p>
               </div>
-
-              <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
-                <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  Featured Picks
-                </p>
-                <p className="mt-3 font-serif text-4xl font-light text-champagne-light">
-                  {stats.featuredMenu}
-                </p>
-                <p className="mt-2 text-sm text-ivory/70">
-                  Prioritized on homepage
-                </p>
-              </div>
-
-              <div className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
-                <p className="text-xs uppercase tracking-[0.2em] text-ivory-dim">
-                  Online Bookings
-                </p>
-                <p
-                  className={`mt-3 font-serif text-4xl font-light ${
-                    settings.reservationsOpen
-                      ? "text-emerald-200"
-                      : "text-red-200"
-                  }`}
-                >
-                  {settings.reservationsOpen ? "Open" : "Paused"}
-                </p>
-                <p className="mt-2 text-sm text-ivory/70">
-                  Max party: {settings.maxPartySize} guests
-                </p>
-              </div>
             </div>
 
-            <section className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6 sm:p-8">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <section className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-serif text-2xl font-light text-ivory">
+                    Recent QR Orders
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab("orders")}
+                    className="btn-lux cursor-pointer px-4! py-2!"
+                  >
+                    All Orders
+                  </button>
+                </div>
+
+                {orders.length === 0 ? (
+                  <p className="mt-6 rounded-[6px] border border-dashed border-champagne/20 py-10 text-center text-sm text-ivory-dim">
+                    No QR table orders yet.
+                  </p>
+                ) : (
+                  <div className="mt-4 divide-y divide-champagne/10">
+                    {orders.slice(0, 4).map((o) => (
+                      <div key={o.id} className="py-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-serif text-xl text-champagne-light">
+                              {o.tableCode}
+                            </span>
+                            <span
+                              className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
+                                ORDER_STATUS_STYLES[o.status] ??
+                                ORDER_STATUS_STYLES.new
+                              }`}
+                            >
+                              {o.status}
+                            </span>
+                          </div>
+                          <span className="text-sm text-ivory">
+                            {Number(o.totalGel).toFixed(2)} ₾
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-ivory/75">
+                          {o.items
+                            .map((it) => `${it.quantity}× ${it.itemNameEn}`)
+                            .join(", ")}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6">
+                <div className="flex items-center justify-between gap-3">
                   <h2 className="font-serif text-2xl font-light text-ivory">
                     Recent Reservations
                   </h2>
-                  <p className="mt-1 text-sm text-ivory-dim">
-                    Latest requests from your booking modal.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab("reservations")}
+                    className="btn-lux cursor-pointer px-4! py-2!"
+                  >
+                    Manage All
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab("reservations")}
-                  className="btn-lux cursor-pointer px-5! py-2.5!"
-                >
-                  Manage All
-                </button>
-              </div>
 
-              {reservations.length === 0 ? (
-                <p className="mt-8 rounded-[6px] border border-dashed border-champagne/20 py-10 text-center text-sm text-ivory-dim">
-                  No reservations yet. Bookings submitted on your website will
-                  appear here.
-                </p>
-              ) : (
-                <div className="mt-6 divide-y divide-champagne/10">
-                  {reservations.slice(0, 5).map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="font-serif text-xl text-ivory">
-                            {r.guestName}
-                          </span>
-                          <span
-                            className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
-                              STATUS_STYLES[r.status] ?? STATUS_STYLES.pending
-                            }`}
-                          >
-                            {r.status}
-                          </span>
+                {reservations.length === 0 ? (
+                  <p className="mt-6 rounded-[6px] border border-dashed border-champagne/20 py-10 text-center text-sm text-ivory-dim">
+                    No reservations yet.
+                  </p>
+                ) : (
+                  <div className="mt-4 divide-y divide-champagne/10">
+                    {reservations.slice(0, 4).map((r) => (
+                      <div
+                        key={r.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-serif text-xl text-ivory">
+                              {r.guestName}
+                            </span>
+                            <span
+                              className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
+                                STATUS_STYLES[r.status] ?? STATUS_STYLES.pending
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-ivory/70">
+                            {r.guests} guests · {formatDateTime(r.reservationDate)}
+                          </p>
                         </div>
-                        <p className="mt-1 text-sm text-ivory/75">
-                          {r.email} · {r.phone} · {r.guests} guests ·{" "}
-                          {formatDateTime(r.reservationDate)}
-                        </p>
-                      </div>
-
-                      {r.status === "pending" && (
-                        <div className="flex items-center gap-2">
+                        {r.status === "pending" && (
                           <button
                             type="button"
                             onClick={() =>
                               patchReservation(
                                 r.id,
                                 { status: "confirmed" },
-                                `Confirmed booking for ${r.guestName}.`
+                                `Confirmed ${r.guestName}.`
                               )
                             }
-                            className="cursor-pointer rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs uppercase tracking-wider text-emerald-200 transition-colors hover:bg-emerald-500/20"
+                            className="cursor-pointer rounded-[6px] border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 text-xs uppercase tracking-wider text-emerald-200 hover:bg-emerald-500/20"
                           >
                             Confirm
                           </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchReservation(
-                                r.id,
-                                { status: "cancelled" },
-                                `Cancelled booking for ${r.guestName}.`
-                              )
-                            }
-                            className="cursor-pointer rounded-[6px] border border-red-400/35 px-3.5 py-1.5 text-xs uppercase tracking-wider text-red-200 transition-colors hover:bg-red-500/10"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           </div>
+        )}
+
+        {/* --------------------------------- ORDERS --------------------------------- */}
+        {tab === "orders" && (
+          <div className="space-y-6">
+            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+              <div className="flex flex-wrap gap-2">
+                {(["all", ...ORDER_STATUSES] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(st)}
+                    className={`cursor-pointer rounded-[6px] border px-3 py-2 text-xs uppercase tracking-[0.14em] transition-colors ${
+                      orderStatusFilter === st
+                        ? "border-champagne bg-champagne text-noir"
+                        : "border-champagne/20 text-ivory/70 hover:border-champagne/60"
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  value={orderTableFilter}
+                  onChange={(e) => setOrderTableFilter(e.target.value)}
+                  className="cursor-pointer rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-2 text-sm text-ivory outline-none focus:border-champagne"
+                >
+                  <option value="all">All Tables</option>
+                  {tables.map((t) => (
+                    <option key={t.id} value={t.code}>
+                      {t.code} — {t.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="search"
+                  value={orderQuery}
+                  onChange={(e) => setOrderQuery(e.target.value)}
+                  placeholder="Search order #, table, dish…"
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:w-60"
+                />
+              </div>
+            </div>
+
+            {filteredOrders.length === 0 ? (
+              <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
+                No table orders match your filter.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredOrders.map((order) => (
+                  <article
+                    key={order.id}
+                    className="rounded-[6px] border border-champagne/20 bg-noir-2 p-6"
+                  >
+                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="rounded-[6px] border border-champagne/45 bg-champagne/15 px-3 py-1 font-serif text-xl text-champagne-light">
+                            Table {order.tableCode}
+                          </span>
+                          <span
+                            className={`rounded-[4px] border px-2.5 py-0.5 text-[11px] uppercase tracking-[0.14em] ${
+                              ORDER_STATUS_STYLES[order.status] ??
+                              ORDER_STATUS_STYLES.new
+                            }`}
+                          >
+                            {order.status}
+                          </span>
+                          <span className="text-xs uppercase tracking-wider text-ivory-dim">
+                            {order.orderNumber} · {order.tableName}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm text-ivory/75">
+                          {formatDateTime(order.createdAt)}
+                          {order.guestName ? ` · Guest: ${order.guestName}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-serif text-2xl text-champagne-light">
+                          {Number(order.totalGel).toFixed(2)} ₾
+                        </span>
+                        <select
+                          aria-label={`Order status for ${order.orderNumber}`}
+                          value={order.status}
+                          onChange={(e) =>
+                            patchOrderStatus(order.id, e.target.value)
+                          }
+                          className="cursor-pointer rounded-[6px] border border-champagne/30 bg-noir px-3 py-2 text-xs uppercase tracking-wider text-ivory outline-none focus:border-champagne"
+                        >
+                          {ORDER_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOrder(order)}
+                          className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-2 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+
+                    <ul className="mt-4 divide-y divide-champagne/10 rounded-[6px] border border-champagne/15 bg-noir px-4">
+                      {order.items.map((it) => (
+                        <li
+                          key={it.id}
+                          className="flex items-center justify-between gap-4 py-2.5 text-sm"
+                        >
+                          <span className="text-ivory">
+                            <span className="mr-2 text-champagne-light">
+                              {it.quantity}×
+                            </span>
+                            {it.itemNameEn}
+                          </span>
+                          <span className="text-champagne-light">
+                            {(Number(it.unitPriceGel) * it.quantity).toFixed(2)}{" "}
+                            ₾
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {order.notes && (
+                      <p className="mt-3 rounded-[6px] border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-sm text-amber-100">
+                        Kitchen note: {order.notes}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ------------------------------ TABLES & QR ------------------------------- */}
+        {tab === "tables" && (
+          <TablesManager
+            tables={tables}
+            restaurantName={settings.restaurantName}
+            onTablesChange={setTables}
+            onToast={showToast}
+            onUnauthorized={() => router.refresh()}
+          />
         )}
 
         {/* ------------------------------ RESERVATIONS ------------------------------ */}
@@ -845,6 +1143,40 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                             <p className="text-sm italic text-ivory/75">
                               Guest note: “{r.notes}”
                             </p>
+                          )}
+
+                          {r.items.length > 0 && (
+                            <div className="mt-3 rounded-[6px] border border-champagne/20 bg-noir/70 px-4 py-3">
+                              <p className="text-[11px] uppercase tracking-[0.2em] text-champagne">
+                                Pre-Ordered Dishes
+                              </p>
+                              <ul className="mt-2 space-y-1 text-sm text-ivory/85">
+                                {r.items.map((it) => (
+                                  <li
+                                    key={it.id}
+                                    className="flex items-center justify-between gap-4"
+                                  >
+                                    <span>
+                                      {it.quantity}× {it.itemNameEn}
+                                    </span>
+                                    <span className="shrink-0 text-champagne-light">
+                                      {(
+                                        Number(it.unitPriceGel) * it.quantity
+                                      ).toFixed(2)}{" "}
+                                      ₾
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                              <div className="mt-2 flex items-center justify-between border-t border-champagne/15 pt-2 text-sm">
+                                <span className="text-ivory-dim">
+                                  Pre-order Total
+                                </span>
+                                <span className="font-medium text-champagne-light">
+                                  {r.totalGel} ₾
+                                </span>
+                              </div>
+                            </div>
                           )}
                         </div>
 
@@ -1031,6 +1363,18 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                           }`}
                         >
                           {item.isAvailable ? "Visible" : "Hidden"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleDishFlag(item, "allowPreorder")}
+                          className={`cursor-pointer rounded-[6px] border px-3 py-1.5 text-xs uppercase tracking-wider transition-colors ${
+                            item.allowPreorder
+                              ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                              : "border-ivory/20 bg-white/5 text-ivory/50"
+                          }`}
+                        >
+                          {item.allowPreorder ? "Pre-order" : "No Pre-order"}
                         </button>
 
                         <button
@@ -1381,6 +1725,20 @@ export function AdminDashboard({ initialData }: { initialData: InitialData }) {
                     className="h-4 w-4 accent-[#b89b6a]"
                   />
                   Featured pick
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ivory">
+                  <input
+                    type="checkbox"
+                    checked={dishDraft.allowPreorder}
+                    onChange={(e) =>
+                      setDishDraft({
+                        ...dishDraft,
+                        allowPreorder: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[#b89b6a]"
+                  />
+                  Allow pre-order during booking
                 </label>
               </div>
 

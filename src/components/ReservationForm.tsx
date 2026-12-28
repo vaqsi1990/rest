@@ -1,18 +1,38 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { AppLocale } from "@/i18n/routing";
+import { formatPrice, pickLocalizedText } from "@/lib/menu-helpers";
 
 type StatusState =
   | { type: "idle" }
   | { type: "success" }
   | { type: "error"; message: string };
 
+type PreorderMenuItem = {
+  id: number;
+  slug: string;
+  category: string;
+  priceGel: string;
+  nameKa: string;
+  nameRu: string;
+  nameEn: string;
+  descriptionKa: string;
+  descriptionRu: string;
+  descriptionEn: string;
+};
+
 const QUICK_PARTY_SIZES = ["2", "4", "6", "8"] as const;
+const MENU_FILTERS = ["all", "starters", "mains", "desserts", "drinks"] as const;
+type MenuFilter = (typeof MENU_FILTERS)[number];
 
 export function ReservationModal({ onClose }: { onClose: () => void }) {
-  const locale = useLocale();
+  const locale = useLocale() as AppLocale;
   const t = useTranslations("Reservation");
+  const tCat = useTranslations("Categories");
+  const tMenu = useTranslations("Menu");
+
   const [guestName, setGuestName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -21,6 +41,12 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [status, setStatus] = useState<StatusState>({ type: "idle" });
+
+  // Pre-order menu state
+  const [menuItems, setMenuItems] = useState<PreorderMenuItem[]>([]);
+  const [loadingMenu, setLoadingMenu] = useState(true);
+  const [menuFilter, setMenuFilter] = useState<MenuFilter>("all");
+  const [selectedQty, setSelectedQty] = useState<Record<number, number>>({});
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -33,16 +59,67 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
     }
 
     document.addEventListener("keydown", handleKeyDown);
+
+    let cancelled = false;
+    fetch("/api/menu?preorder=1", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: PreorderMenuItem[] } | null) => {
+        if (!cancelled && data && Array.isArray(data.items)) {
+          setMenuItems(data.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMenuItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMenu(false);
+      });
+
     return () => {
+      cancelled = true;
       document.body.style.overflow = prevOverflow;
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [onClose]);
 
+  const filteredMenuItems = useMemo(() => {
+    if (menuFilter === "all") return menuItems;
+    return menuItems.filter((item) => item.category === menuFilter);
+  }, [menuItems, menuFilter]);
+
+  const selectedSummary = useMemo(() => {
+    let count = 0;
+    let total = 0;
+    for (const item of menuItems) {
+      const qty = selectedQty[item.id] ?? 0;
+      if (qty > 0) {
+        count += qty;
+        total += Number(item.priceGel) * qty;
+      }
+    }
+    return { count, total: total.toFixed(2) };
+  }, [menuItems, selectedQty]);
+
+  function adjustQty(id: number, delta: number) {
+    setSelectedQty((prev) => {
+      const next = Math.max(0, Math.min(20, (prev[id] ?? 0) + delta));
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      }
+      return { ...prev, [id]: next };
+    });
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus({ type: "idle" });
     setIsSubmitting(true);
+
+    const itemsPayload = Object.entries(selectedQty)
+      .filter(([, q]) => q > 0)
+      .map(([id, quantity]) => ({ menuItemId: Number(id), quantity }));
 
     try {
       const response = await fetch("/api/reservations", {
@@ -56,6 +133,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
           reservationDate,
           notes,
           locale,
+          items: itemsPayload,
         }),
       });
 
@@ -98,6 +176,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
       setGuests("2");
       setReservationDate("");
       setNotes("");
+      setSelectedQty({});
     } catch {
       setStatus({ type: "error", message: t("errorGeneric") });
     } finally {
@@ -244,7 +323,7 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                 id="guests"
                 type="number"
                 min={1}
-                max={20}
+                max={50}
                 required
                 value={guests}
                 onChange={(e) => setGuests(e.target.value)}
@@ -267,6 +346,123 @@ export function ReservationModal({ onClose }: { onClose: () => void }) {
                 onChange={(e) => setReservationDate(e.target.value)}
                 className="w-full rounded-none border-0 border-b border-champagne/25 bg-transparent px-0 py-3 text-base font-light text-ivory outline-none transition-colors focus:border-champagne"
               />
+            </div>
+
+            {/* Menu Pre-Order Selector */}
+            <div className="sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="block text-xs uppercase tracking-[0.2em] text-champagne">
+                    {t("preorderTitle")}
+                  </span>
+                  <p className="mt-1 text-sm font-light text-ivory/70">
+                    {t("preorderSubtitle")}
+                  </p>
+                </div>
+
+                {selectedSummary.count > 0 && (
+                  <span className="rounded-[6px] border border-champagne/40 bg-champagne/15 px-3 py-1 text-xs tracking-wider text-champagne-light">
+                    {selectedSummary.count} · {selectedSummary.total}{" "}
+                    {tMenu("currency")}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {MENU_FILTERS.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setMenuFilter(cat)}
+                    className={`cursor-pointer rounded-[6px] border px-3 py-1.5 text-xs uppercase tracking-[0.14em] transition-colors ${
+                      menuFilter === cat
+                        ? "border-champagne bg-champagne text-noir"
+                        : "border-champagne/20 text-ivory/70 hover:border-champagne/55 hover:text-ivory"
+                    }`}
+                  >
+                    {tCat(cat)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-3 max-h-56 divide-y divide-champagne/10 overflow-y-auto rounded-[6px] border border-champagne/20 bg-noir/70">
+                {loadingMenu ? (
+                  <p className="px-4 py-6 text-center text-sm text-ivory-dim">
+                    {t("preorderLoading")}
+                  </p>
+                ) : filteredMenuItems.length === 0 ? (
+                  <p className="px-4 py-6 text-center text-sm text-ivory-dim">
+                    {t("preorderEmpty")}
+                  </p>
+                ) : (
+                  filteredMenuItems.map((item) => {
+                    const qty = selectedQty[item.id] ?? 0;
+                    const name = pickLocalizedText(
+                      locale,
+                      item.nameKa,
+                      item.nameRu,
+                      item.nameEn
+                    );
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-serif text-lg text-ivory">
+                            {name}
+                          </p>
+                          <p className="text-xs tracking-wider text-champagne-light">
+                            {formatPrice(item.priceGel)} {tMenu("currency")}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => adjustQty(item.id, -1)}
+                            disabled={qty === 0}
+                            aria-label={`Remove ${name}`}
+                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            −
+                          </button>
+                          <span className="w-6 text-center text-sm font-medium text-champagne-light">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => adjustQty(item.id, 1)}
+                            aria-label={`Add ${name}`}
+                            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/30 text-sm text-ivory transition-colors hover:border-champagne hover:bg-champagne hover:text-noir"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {selectedSummary.count > 0 && (
+                <div className="mt-2.5 flex items-center justify-between gap-3 text-sm">
+                  <span className="text-ivory/85">
+                    {t("preorderTotal")}:{" "}
+                    <strong className="font-normal text-champagne-light">
+                      {selectedSummary.total} {tMenu("currency")}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQty({})}
+                    className="cursor-pointer text-xs uppercase tracking-[0.16em] text-ivory-dim underline-offset-4 hover:text-champagne-light hover:underline"
+                  >
+                    {t("preorderClear")}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-2">

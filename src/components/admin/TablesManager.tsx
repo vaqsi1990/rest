@@ -1,0 +1,581 @@
+"use client";
+
+import QRCode from "qrcode";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import type { TableRecord } from "@/lib/store";
+
+type TableDraft = {
+  id?: number;
+  code: string;
+  name: string;
+  seats: string;
+  isActive: boolean;
+};
+
+function QrPreview({ url, code }: { url: string; code: string }) {
+  const [dataUrl, setDataUrl] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(url, {
+      width: 320,
+      margin: 2,
+      color: {
+        dark: "#0a0a0a",
+        light: "#ede6da",
+      },
+    })
+      .then((src) => {
+        if (active) setDataUrl(src);
+      })
+      .catch(() => {
+        if (active) setDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [url]);
+
+  if (!dataUrl) {
+    return (
+      <div className="flex h-40 w-40 items-center justify-center rounded-[6px] border border-champagne/20 bg-ivory/10 text-xs text-ivory-dim">
+        Generating…
+      </div>
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={dataUrl}
+      alt={`QR code for table ${code}`}
+      className="h-40 w-40 rounded-[6px] border border-champagne/30 bg-ivory"
+    />
+  );
+}
+
+async function generateTableCardPng(
+  url: string,
+  restaurantName: string,
+  table: TableRecord
+): Promise<string> {
+  const qrDataUrl = await QRCode.toDataURL(url, {
+    width: 600,
+    margin: 2,
+    color: { dark: "#0a0a0a", light: "#f7f3eb" },
+  });
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 760;
+  canvas.height = 1040;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return qrDataUrl;
+
+  // Obsidian luxury background
+  ctx.fillStyle = "#0a0a0a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Double champagne hairline border
+  ctx.strokeStyle = "#b89b6a";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(32, 32, canvas.width - 64, canvas.height - 64);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(184, 155, 106, 0.45)";
+  ctx.strokeRect(46, 46, canvas.width - 92, canvas.height - 92);
+
+  // Restaurant Name
+  ctx.fillStyle = "#d9c59e";
+  ctx.textAlign = "center";
+  ctx.font = "300 34px Georgia, serif";
+  ctx.fillText(restaurantName.toUpperCase(), canvas.width / 2, 128);
+
+  // Table Code
+  ctx.fillStyle = "#ede6da";
+  ctx.font = "400 72px Georgia, serif";
+  ctx.fillText(`TABLE ${table.code}`, canvas.width / 2, 224);
+
+  // Table Name
+  ctx.fillStyle = "#b89b6a";
+  ctx.font = "300 26px sans-serif";
+  ctx.fillText(table.name.toUpperCase(), canvas.width / 2, 272);
+
+  // QR Image
+  const img = new Image();
+  img.src = qrDataUrl;
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error("QR load failed"));
+  });
+
+  const qrSize = 480;
+  const qrX = (canvas.width - qrSize) / 2;
+  const qrY = 330;
+  ctx.fillStyle = "#f7f3eb";
+  ctx.fillRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
+  ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
+
+  // Call to action
+  ctx.fillStyle = "#ede6da";
+  ctx.font = "300 28px Georgia, serif";
+  ctx.fillText("Scan to View Menu & Order", canvas.width / 2, 900);
+
+  ctx.fillStyle = "#8a847a";
+  ctx.font = "300 18px sans-serif";
+  ctx.fillText("No app required • Instant kitchen service", canvas.width / 2, 945);
+
+  return canvas.toDataURL("image/png");
+}
+
+export function TablesManager({
+  tables,
+  restaurantName,
+  onTablesChange,
+  onToast,
+  onUnauthorized,
+}: {
+  tables: TableRecord[];
+  restaurantName: string;
+  onTablesChange: (tables: TableRecord[]) => void;
+  onToast: (type: "success" | "error", msg: string) => void;
+  onUnauthorized: () => void;
+}) {
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "http://localhost:3000"
+  );
+  const [draft, setDraft] = useState<TableDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  function getTableUrl(table: TableRecord): string {
+    return `${origin}/table/${table.qrToken}`;
+  }
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    setSaving(true);
+
+    const isEditing = Boolean(draft.id);
+    const url = isEditing
+      ? `/api/admin/tables/${draft.id}`
+      : "/api/admin/tables";
+    const method = isEditing ? "PATCH" : "POST";
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: draft.code,
+          name: draft.name,
+          seats: Number(draft.seats),
+          isActive: draft.isActive,
+        }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        table?: TableRecord;
+        error?: string;
+      } | null;
+      if (res.status === 409) {
+        onToast("error", "A table with that code already exists.");
+        return;
+      }
+      if (!res.ok || !data?.table) {
+        onToast("error", "Please check the table fields.");
+        return;
+      }
+
+      const next = isEditing
+        ? tables.map((t) => (t.id === data.table!.id ? data.table! : t))
+        : [...tables, data.table!];
+      next.sort((a, b) => a.code.localeCompare(b.code));
+      onTablesChange(next);
+      setDraft(null);
+      onToast(
+        "success",
+        isEditing
+          ? `Table ${data.table.code} updated.`
+          : `Table ${data.table.code} created with unique QR code.`
+      );
+    } catch {
+      onToast("error", "Could not save table.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleActive(table: TableRecord) {
+    try {
+      const res = await fetch(`/api/admin/tables/${table.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: !table.isActive }),
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) throw new Error("Failed");
+      const data = (await res.json()) as { table: TableRecord };
+      onTablesChange(
+        tables.map((t) => (t.id === table.id ? data.table : t))
+      );
+      onToast(
+        "success",
+        `Table ${table.code} ${data.table.isActive ? "activated" : "paused"}.`
+      );
+    } catch {
+      onToast("error", "Could not update table status.");
+    }
+  }
+
+  async function handleRegenerate(table: TableRecord) {
+    if (
+      !window.confirm(
+        `Regenerate QR code for Table ${table.code}? Previously printed QR codes for this table will stop working.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/tables/${table.id}/regenerate`, {
+        method: "POST",
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) throw new Error("Failed");
+      const data = (await res.json()) as { table: TableRecord };
+      onTablesChange(
+        tables.map((t) => (t.id === table.id ? data.table : t))
+      );
+      onToast("success", `New QR code generated for Table ${table.code}.`);
+    } catch {
+      onToast("error", "Could not regenerate QR code.");
+    }
+  }
+
+  async function handleDelete(table: TableRecord) {
+    if (!window.confirm(`Delete Table ${table.code} (${table.name})?`)) return;
+    try {
+      const res = await fetch(`/api/admin/tables/${table.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (!res.ok) throw new Error("Failed");
+      onTablesChange(tables.filter((t) => t.id !== table.id));
+      onToast("success", `Table ${table.code} deleted.`);
+    } catch {
+      onToast("error", "Could not delete table.");
+    }
+  }
+
+  async function handleCopyUrl(table: TableRecord) {
+    try {
+      await navigator.clipboard.writeText(getTableUrl(table));
+      onToast("success", `Copied QR URL for Table ${table.code}.`);
+    } catch {
+      onToast("error", "Could not copy URL.");
+    }
+  }
+
+  async function handleDownloadPng(table: TableRecord) {
+    try {
+      const pngUrl = await generateTableCardPng(
+        getTableUrl(table),
+        restaurantName,
+        table
+      );
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = `table-${table.code.toLowerCase()}-qr.png`;
+      a.click();
+      onToast("success", `Downloaded QR card for Table ${table.code}.`);
+    } catch {
+      onToast("error", "Could not generate PNG.");
+    }
+  }
+
+  async function handlePrintCard(table: TableRecord) {
+    try {
+      const pngUrl = await generateTableCardPng(
+        getTableUrl(table),
+        restaurantName,
+        table
+      );
+      const win = window.open("", "_blank", "width=600,height=800");
+      if (!win) {
+        onToast("error", "Popup blocked — allow popups to print.");
+        return;
+      }
+      win.document.write(
+        `<!doctype html><html><head><title>Table ${table.code} QR</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:420px;width:100%;height:auto}</style></head><body><img src="${pngUrl}" onload="window.print()" /></body></html>`
+      );
+      win.document.close();
+    } catch {
+      onToast("error", "Could not open print preview.");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-3xl font-light text-ivory">
+            Tables &amp; QR Codes
+          </h2>
+          <p className="mt-1 text-sm text-ivory-dim">
+            Each table receives a unique QR link. Guests scan it to browse the
+            menu and send orders straight to the kitchen.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            setDraft({ code: "", name: "", seats: "4", isActive: true })
+          }
+          className="btn-lux-solid cursor-pointer"
+        >
+          + Add Table
+        </button>
+      </div>
+
+      {tables.length === 0 ? (
+        <div className="rounded-[6px] border border-dashed border-champagne/20 bg-noir-2 py-16 text-center text-sm text-ivory-dim">
+          No tables yet. Click &ldquo;+ Add Table&rdquo; to create your first QR
+          code.
+        </div>
+      ) : (
+        <div className="grid gap-6 md:grid-cols-2">
+          {tables.map((table) => {
+            const url = getTableUrl(table);
+            return (
+              <article
+                key={table.id}
+                className="flex flex-col gap-5 rounded-[6px] border border-champagne/20 bg-noir-2 p-6 sm:flex-row"
+              >
+                <div className="flex shrink-0 flex-col items-center gap-2">
+                  <QrPreview url={url} code={table.code} />
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs uppercase tracking-[0.16em] text-champagne-light hover:underline"
+                  >
+                    Open Link ↗
+                  </a>
+                </div>
+
+                <div className="flex min-w-0 flex-1 flex-col justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h3 className="font-serif text-3xl font-light text-champagne-light">
+                        {table.code}
+                      </h3>
+                      <span
+                        className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
+                          table.isActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-ivory/20 bg-white/5 text-ivory/50"
+                        }`}
+                      >
+                        {table.isActive ? "Active" : "Paused"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-base text-ivory">{table.name}</p>
+                    <p className="mt-0.5 text-sm text-ivory-dim">
+                      {table.seats} seats
+                    </p>
+                    <p className="mt-2 truncate font-mono text-[11px] text-muted">
+                      /table/{table.qrToken}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUrl(table)}
+                      className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/85 hover:border-champagne hover:text-champagne-light"
+                    >
+                      Copy URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPng(table)}
+                      className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-champagne-light hover:bg-champagne hover:text-noir"
+                    >
+                      Download PNG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePrintCard(table)}
+                      className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/85 hover:border-champagne"
+                    >
+                      Print
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(table)}
+                      className="cursor-pointer rounded-[6px] border border-ivory/20 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/70 hover:border-champagne/50"
+                    >
+                      {table.isActive ? "Pause" : "Activate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRegenerate(table)}
+                      className="cursor-pointer rounded-[6px] border border-amber-400/30 px-3 py-1.5 text-xs uppercase tracking-wider text-amber-200 hover:bg-amber-500/10"
+                    >
+                      New QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft({
+                          id: table.id,
+                          code: table.code,
+                          name: table.name,
+                          seats: String(table.seats),
+                          isActive: table.isActive,
+                        })
+                      }
+                      className="cursor-pointer rounded-[6px] border border-ivory/20 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/80 hover:border-champagne"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(table)}
+                      className="cursor-pointer rounded-[6px] border border-red-400/30 px-3 py-1.5 text-xs uppercase tracking-wider text-red-200 hover:bg-red-500/10"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {draft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-noir/85 p-4 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDraft(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="animate-modal-in relative w-full max-w-md rounded-[6px] border border-champagne/30 bg-noir-2 p-7 shadow-2xl sm:p-9"
+          >
+            <button
+              type="button"
+              onClick={() => setDraft(null)}
+              aria-label="Close table dialog"
+              className="absolute top-5 right-5 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/25 text-ivory/80 hover:border-champagne"
+            >
+              ×
+            </button>
+
+            <h3 className="font-serif text-3xl font-light text-ivory">
+              {draft.id ? "Edit Table" : "Add Table"}
+            </h3>
+
+            <form onSubmit={handleSave} className="mt-6 space-y-5">
+              <div>
+                <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
+                  Table Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={draft.code}
+                  onChange={(e) =>
+                    setDraft({ ...draft, code: e.target.value.toUpperCase() })
+                  }
+                  placeholder="T-5"
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
+                  Table Name / Location
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  placeholder="Terrace Table 5"
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs uppercase tracking-[0.18em] text-champagne">
+                  Seats
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  required
+                  value={draft.seats}
+                  onChange={(e) =>
+                    setDraft({ ...draft, seats: e.target.value })
+                  }
+                  className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
+                />
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ivory">
+                <input
+                  type="checkbox"
+                  checked={draft.isActive}
+                  onChange={(e) =>
+                    setDraft({ ...draft, isActive: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#b89b6a]"
+                />
+                Active (accepting QR orders)
+              </label>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDraft(null)}
+                  className="cursor-pointer rounded-[6px] border border-champagne/25 px-5 py-2.5 text-xs uppercase tracking-[0.2em] text-ivory/75 hover:border-champagne"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="btn-lux-solid cursor-pointer disabled:opacity-60"
+                >
+                  {saving
+                    ? "Saving…"
+                    : draft.id
+                      ? "Save Changes"
+                      : "Create Table"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

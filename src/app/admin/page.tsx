@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
 import { AdminLogin } from "@/components/admin/AdminLogin";
@@ -7,6 +8,8 @@ import {
   getStorageMode,
   listMenuItems,
   listReservations,
+  listTableOrders,
+  listTables,
 } from "@/lib/store";
 
 function AdminLoading() {
@@ -23,16 +26,20 @@ function AdminLoading() {
 }
 
 async function AdminGate() {
+  await connection();
   const authed = await isAdminAuthenticated();
   if (!authed) {
     return <AdminLogin />;
   }
 
-  const [{ items: menuItems }, reservations, settings] = await Promise.all([
-    listMenuItems(),
-    listReservations(),
-    getSettings(),
-  ]);
+  const [{ items: menuItems }, reservations, tables, orders, settings] =
+    await Promise.all([
+      listMenuItems(),
+      listReservations(),
+      listTables(),
+      listTableOrders(),
+      getSettings(),
+    ]);
 
   return (
     <AdminDashboard
@@ -40,6 +47,8 @@ async function AdminGate() {
         storage: getStorageMode(),
         menuItems,
         reservations,
+        tables,
+        orders,
         settings,
       }}
     />

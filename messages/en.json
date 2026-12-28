@@ -172,7 +172,13 @@
     "conciergeNote": "For parties larger than 6 or private cellar dining, contact our concierge directly.",
     "phoneDisplay": "+995 32 240 00 24",
     "hoursDisplay": "Daily • 11:00 – 23:30",
-    "closeLabel": "Close reservation dialog"
+    "closeLabel": "Close reservation dialog",
+    "preorderTitle": "Pre-Order Dishes (optional)",
+    "preorderSubtitle": "Select dishes from our live menu to have them prepared for your arrival.",
+    "preorderLoading": "Loading menu…",
+    "preorderEmpty": "No dishes available for pre-order right now.",
+    "preorderClear": "Clear selection",
+    "preorderTotal": "Estimated pre-order"
   },
   "DbStatus": {
     "connected": "Neon PostgreSQL connected • Live menu",
@@ -189,5 +195,39 @@
     "email": "concierge@nextrestaurant.ge",
     "rights": "All rights reserved.",
     "tagline": "Est. 2008 • Tbilisi, Georgia"
+  },
+  "TableOrder": {
+    "tableLabel": "Table {code}",
+    "subtitle": "Browse our seasonal menu and send your order straight to our kitchen.",
+    "searchPlaceholder": "Search dishes…",
+    "add": "Add",
+    "reviewOrder": "Review Order",
+    "yourOrder": "Your Table Order",
+    "guestNameLabel": "Your Name (optional)",
+    "guestNamePlaceholder": "e.g., Nino",
+    "notesLabel": "Kitchen Notes (optional)",
+    "notesPlaceholder": "e.g., no cilantro, extra spicy, allergies…",
+    "placeOrder": "Place Order",
+    "placingOrder": "Sending Order…",
+    "total": "Total",
+    "itemsCount": "{count} item(s)",
+    "ordersButton": "My Orders",
+    "orderPlacedTitle": "Order Sent to Kitchen",
+    "orderPlacedSubtitle": "Track your live preparation status right here.",
+    "orderNumber": "Order",
+    "orderMore": "Order More",
+    "clearCart": "Clear Cart",
+    "errorGeneric": "Could not place your order. Please try again.",
+    "unavailableTitle": "Table Unavailable",
+    "unavailableBody": "This QR code is inactive or invalid. Please ask your server for assistance.",
+    "backHome": "Back to Home",
+    "status": {
+      "new": "New",
+      "preparing": "Preparing",
+      "ready": "Ready",
+      "served": "Served",
+      "paid": "Paid",
+      "cancelled": "Cancelled"
+    }
   }
 }

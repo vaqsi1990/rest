@@ -172,7 +172,13 @@
     "conciergeNote": "Для компаний более 6 человек или закрытых мероприятий свяжитесь с нами напрямую.",
     "phoneDisplay": "+995 32 240 00 24",
     "hoursDisplay": "Ежедневно • 11:00 – 23:30",
-    "closeLabel": "Закрыть окно бронирования"
+    "closeLabel": "Закрыть окно бронирования",
+    "preorderTitle": "Предзаказ блюд (необязательно)",
+    "preorderSubtitle": "Выберите блюда из нашего меню, чтобы мы подготовили их к вашему приходу.",
+    "preorderLoading": "Загрузка меню…",
+    "preorderEmpty": "Нет блюд, доступных для предзаказа.",
+    "preorderClear": "Очистить выбор",
+    "preorderTotal": "Итого предзаказ"
   },
   "DbStatus": {
     "connected": "Neon PostgreSQL подключена • Живое меню",
@@ -189,5 +195,39 @@
     "email": "concierge@nextrestaurant.ge",
     "rights": "Все права защищены.",
     "tagline": "Основан в 2008 • Тбилиси, Грузия"
+  },
+  "TableOrder": {
+    "tableLabel": "Стол {code}",
+    "subtitle": "Изучите наше сезонное меню и отправьте заказ прямо на кухню.",
+    "searchPlaceholder": "Поиск блюд…",
+    "add": "Добавить",
+    "reviewOrder": "Ваш заказ",
+    "yourOrder": "Заказ для стола",
+    "guestNameLabel": "Ваше имя (необязательно)",
+    "guestNamePlaceholder": "Напр., Нино",
+    "notesLabel": "Комментарий для кухни (необязательно)",
+    "notesPlaceholder": "Напр., без кинзы, поострее, аллергия…",
+    "placeOrder": "Оформить заказ",
+    "placingOrder": "Отправка…",
+    "total": "Итого",
+    "itemsCount": "{count} поз.",
+    "ordersButton": "Мои заказы",
+    "orderPlacedTitle": "Заказ отправлен на кухню",
+    "orderPlacedSubtitle": "Отслеживайте статус приготовления прямо здесь.",
+    "orderNumber": "Заказ",
+    "orderMore": "Заказать ещё",
+    "clearCart": "Очистить",
+    "errorGeneric": "Не удалось отправить заказ. Попробуйте снова.",
+    "unavailableTitle": "Стол недоступен",
+    "unavailableBody": "Этот QR-код неактивен или недействителен. Обратитесь к официанту.",
+    "backHome": "На главную",
+    "status": {
+      "new": "Новый",
+      "preparing": "Готовится",
+      "ready": "Готов",
+      "served": "Подан",
+      "paid": "Оплачен",
+      "cancelled": "Отменён"
+    }
   }
 }
