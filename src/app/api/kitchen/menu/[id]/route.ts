@@ -25,24 +25,33 @@ export async function PATCH(
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
-  const updated = await updateMenuItem(id, {
-    isAvailable: Boolean(body.isAvailable),
-  });
-  if (!updated) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (typeof body.isAvailable !== "boolean") {
+    return NextResponse.json({ error: "invalid_is_available" }, { status: 400 });
   }
 
-  revalidateTag("menu", { expire: 0 });
-  revalidatePath("/[locale]", "layout");
+  try {
+    const updated = await updateMenuItem(id, {
+      isAvailable: body.isAvailable,
+    });
+    if (!updated) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
 
-  return NextResponse.json({
-    item: {
-      id: updated.id,
-      nameEn: updated.nameEn,
-      nameKa: updated.nameKa,
-      category: updated.category,
-      station: updated.station,
-      isAvailable: updated.isAvailable,
-    },
-  });
+    revalidateTag("menu", { expire: 0 });
+    revalidatePath("/[locale]", "layout");
+
+    return NextResponse.json({
+      item: {
+        id: updated.id,
+        nameEn: updated.nameEn,
+        nameKa: updated.nameKa,
+        category: updated.category,
+        station: updated.station,
+        isAvailable: updated.isAvailable,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to toggle menu availability:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

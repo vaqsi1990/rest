@@ -8,6 +8,11 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { StaffRole } from "./order-workflow";
 import {
+  checkRateLimit,
+  getClientIp,
+  isRateLimitBlocked,
+} from "./rate-limit";
+import {
   createAdminSession,
   deleteAdminSession,
   getRawSettings,
@@ -41,7 +46,10 @@ export function hashPassword(plain: string): string {
   return `scrypt:${salt}:${derived}`;
 }
 
+const DUMMY_PASSWORD_HASH = `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
+
 export function verifyPasswordHash(plain: string, stored: string): boolean {
+  if (plain.length > 128) return false;
   const parts = stored.split(":");
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, salt, hexHash] = parts;
@@ -54,6 +62,45 @@ export function verifyPasswordHash(plain: string, stored: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function verifyDummyPassword(plain: string): void {
+  if (plain.length > 128) return;
+  verifyPasswordHash(plain, DUMMY_PASSWORD_HASH);
+}
+
+export async function verifyTablePin(
+  request: Request,
+  table: { id: number; tablePin: string | null },
+  providedPin: string
+): Promise<
+  | { ok: true }
+  | {
+      ok: false;
+      status: 403 | 429;
+      error: "invalid_pin" | "rate_limited";
+      retryAfterSeconds?: number;
+    }
+> {
+  if (!table.tablePin) return { ok: true };
+  const pinKey = `table-pin:${getClientIp(request)}:${table.id}`;
+  if (await isRateLimitBlocked(pinKey, 10, 15 * 60 * 1000)) {
+    return { ok: false, status: 429, error: "rate_limited", retryAfterSeconds: 60 };
+  }
+  const cleanPin = providedPin.trim();
+  if (!cleanPin || !safeEqualPassword(cleanPin, table.tablePin)) {
+    const rl = await checkRateLimit(pinKey, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        error: "rate_limited",
+        retryAfterSeconds: rl.retryAfterSeconds,
+      };
+    }
+    return { ok: false, status: 403, error: "invalid_pin" };
+  }
+  return { ok: true };
 }
 
 function safeEqualPassword(input: string, expectedPassword: string): boolean {
@@ -125,6 +172,7 @@ export async function createAdminSessionCookie(
   staffName = "Administrator"
 ): Promise<void> {
   await Promise.all([
+    clearSessionCookie(ADMIN_COOKIE_NAME),
     clearSessionCookie(KITCHEN_COOKIE_NAME),
     clearSessionCookie(WAITER_COOKIE_NAME),
   ]);
@@ -140,6 +188,7 @@ export async function createKitchenSessionCookie(
 ): Promise<void> {
   await Promise.all([
     clearSessionCookie(ADMIN_COOKIE_NAME),
+    clearSessionCookie(KITCHEN_COOKIE_NAME),
     clearSessionCookie(WAITER_COOKIE_NAME),
   ]);
   return createSessionCookie(KITCHEN_COOKIE_NAME, "kitchen", staffName);
@@ -156,6 +205,7 @@ export async function createWaiterSessionCookie(
   await Promise.all([
     clearSessionCookie(ADMIN_COOKIE_NAME),
     clearSessionCookie(KITCHEN_COOKIE_NAME),
+    clearSessionCookie(WAITER_COOKIE_NAME),
   ]);
   return createSessionCookie(WAITER_COOKIE_NAME, "waiter", staffName, waiterId);
 }

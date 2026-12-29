@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!password || !(await verifyKitchenPassword(password))) {
+  if (!password || password.length > 128 || !(await verifyKitchenPassword(password))) {
     return NextResponse.json({ error: "invalid_password" }, { status: 401 });
   }
 

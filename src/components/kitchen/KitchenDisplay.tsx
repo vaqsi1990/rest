@@ -35,12 +35,19 @@ type KitchenMenuItem = {
 
 function playChime() {
   try {
+    const g = window as unknown as { __nrKitchenAudioCtx?: AudioContext };
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx =
+      g.__nrKitchenAudioCtx && g.__nrKitchenAudioCtx.state !== "closed"
+        ? g.__nrKitchenAudioCtx
+        : (g.__nrKitchenAudioCtx = new AudioCtx());
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -223,10 +230,28 @@ export function KitchenDisplay({
     setLoadingMenu(true);
     try {
       const res = await fetch("/api/kitchen/menu", { cache: "no-store" });
-      if (res.ok) {
-        const d = (await res.json()) as { items: KitchenMenuItem[] };
-        setMenuList(d.items);
+      if (res.status === 401) {
+        router.refresh();
+        return;
       }
+      if (!res.ok) {
+        showToast(
+          "error",
+          tx(
+            locale,
+            "Could not load menu stock list.",
+            "მარაგის სიის ჩატვირთვა ვერ მოხერხდა."
+          )
+        );
+        return;
+      }
+      const d = (await res.json()) as { items: KitchenMenuItem[] };
+      setMenuList(d.items);
+    } catch {
+      showToast(
+        "error",
+        tx(locale, "Network error. Please try again.", "ქსელის შეცდომა. სცადეთ თავიდან.")
+      );
     } finally {
       setLoadingMenu(false);
     }
@@ -240,19 +265,32 @@ export function KitchenDisplay({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isAvailable: !item.isAvailable }),
       });
-      if (res.ok) {
-        const d = (await res.json()) as { item: KitchenMenuItem };
-        setMenuList((prev) =>
-          prev.map((m) => (m.id === item.id ? d.item : m))
-        );
-        const label = staffDishName(locale, d.item);
-        showToast(
-          "success",
-          d.item.isAvailable
-            ? tx(locale, `${label} marked AVAILABLE`, `${label} — მარაგშია`)
-            : tx(locale, `${label} marked SOLD OUT (86)`, `${label} — ამოიწურა (86)`)
-        );
+      if (res.status === 401) {
+        router.refresh();
+        return;
       }
+      if (!res.ok) {
+        showToast(
+          "error",
+          tx(
+            locale,
+            "Could not update item availability.",
+            "მარაგის სტატუსის განახლება ვერ მოხერხდა."
+          )
+        );
+        return;
+      }
+      const d = (await res.json()) as { item: KitchenMenuItem };
+      setMenuList((prev) =>
+        prev.map((m) => (m.id === item.id ? d.item : m))
+      );
+      const label = staffDishName(locale, d.item);
+      showToast(
+        "success",
+        d.item.isAvailable
+          ? tx(locale, `${label} marked AVAILABLE`, `${label} — მარაგშია`)
+          : tx(locale, `${label} marked SOLD OUT (86)`, `${label} — ამოიწურა (86)`)
+      );
     } catch {
       showToast(
         "error",
@@ -752,7 +790,9 @@ export function KitchenDisplay({
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-serif text-2xl text-champagne-light">
-                        {order.tableCode}
+                        {order.orderType === "TAKEAWAY"
+                          ? tx(locale, "PICKUP", "გატანა")
+                          : order.tableCode}
                       </span>
                       <span
                         className={`rounded-[4px] border px-2 py-0.5 text-[11px] uppercase tracking-wider ${
@@ -766,22 +806,33 @@ export function KitchenDisplay({
                       </span>
                     </div>
                     <ul className="mt-3 space-y-1 text-sm text-ivory/80">
-                      {order.items.map((it) => {
+                      {(station === "all"
+                        ? order.items
+                        : order.items.filter((it) => it.station === station)
+                      ).map((it) => {
                         const vLabel = staffVariantName(locale, it);
                         return (
-                          <li
-                            key={it.id}
-                            className="flex flex-wrap items-center gap-2"
-                          >
-                            <span>
-                              {formatQuantityLabel(it.quantity, it.pricingUnit, unit)}{" "}
-                              {staffDishName(locale, it)}
-                            </span>
-                            {vLabel && (
-                              <span className="rounded-[4px] border border-champagne/35 bg-champagne/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-champagne-light">
-                                {vLabel}
+                          <li key={it.id}>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>
+                                {formatQuantityLabel(it.quantity, it.pricingUnit, unit)}{" "}
+                                {staffDishName(locale, it)}
                               </span>
-                            )}
+                              {vLabel && (
+                                <span className="rounded-[4px] border border-champagne/35 bg-champagne/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-champagne-light">
+                                  {vLabel}
+                                </span>
+                              )}
+                            </div>
+                            {it.selectedModifiers &&
+                              it.selectedModifiers.length > 0 && (
+                                <p className="pl-4 text-xs text-ivory-dim">
+                                  +{" "}
+                                  {it.selectedModifiers
+                                    .map((m) => staffModifierName(locale, m))
+                                    .join(", ")}
+                                </p>
+                              )}
                           </li>
                         );
                       })}

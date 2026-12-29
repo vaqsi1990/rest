@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
-import { listReservations } from "@/lib/store";
-import { isUpcomingOrTodayReservation } from "@/lib/waiter-helpers";
+import { getRestaurantDateYMD } from "@/lib/menu-helpers";
+import { listUpcomingReservations } from "@/lib/store";
 
 export async function GET() {
   const session = await getWaiterSession();
@@ -9,13 +9,11 @@ export async function GET() {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const all = await listReservations(150);
   const now = new Date();
-  const reservations = all.filter((r) =>
-    isUpcomingOrTodayReservation(r.reservationDate, now)
-  );
+  const todayYmd = getRestaurantDateYMD(now) ?? now.toISOString().slice(0, 10);
+  const reservations = await listUpcomingReservations(todayYmd, 150);
   return NextResponse.json(
     { reservations },
-    { headers: { "Cache-Control": "no-cache" } }
+    { headers: { "Cache-Control": "private, no-cache" } }
   );
 }

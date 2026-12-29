@@ -3,7 +3,7 @@ import { getKitchenSession } from "@/lib/admin-auth";
 import {
   getOrdersVersionTag,
   getStorageMode,
-  listTableOrders,
+  listKitchenOrders,
 } from "@/lib/store";
 
 export async function GET(request: Request) {
@@ -18,12 +18,12 @@ export async function GET(request: Request) {
       status: 304,
       headers: {
         ETag: etag,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-cache",
       },
     });
   }
 
-  const orders = await listTableOrders({ limit: 80, includeHistory: false });
+  const orders = await listKitchenOrders(50);
   return NextResponse.json(
     {
       orders,
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     {
       headers: {
         ETag: etag,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-cache",
       },
     }
   );

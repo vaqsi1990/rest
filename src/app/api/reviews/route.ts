@@ -1,8 +1,9 @@
 import { after, NextResponse } from "next/server";
+import { verifyTablePin } from "@/lib/admin-auth";
 import { loadTableByToken } from "@/lib/menu";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { createGuestReview } from "@/lib/store";
+import { createGuestReview, verifyOrderBelongsToTable } from "@/lib/store";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -34,20 +35,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const table = await loadTableByToken(qrToken);
-  if (!table || !table.isActive) {
-    return NextResponse.json({ error: "table_not_found" }, { status: 404 });
-  }
-
-  if (table.tablePin) {
-    const providedPin =
-      (typeof body.pin === "string" ? body.pin.trim() : "") ||
-      (request.headers.get("x-table-pin")?.trim() ?? "");
-    if (providedPin !== table.tablePin) {
-      return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
-    }
-  }
-
   const guestName =
     typeof body.guestName === "string" && body.guestName.trim().length > 0
       ? body.guestName.trim().slice(0, 80)
@@ -64,6 +51,34 @@ export async function POST(request: Request) {
       : null;
 
   try {
+    const table = await loadTableByToken(qrToken);
+    if (!table || !table.isActive) {
+      return NextResponse.json({ error: "table_not_found" }, { status: 404 });
+    }
+
+    const providedPin =
+      (typeof body.pin === "string" ? body.pin : "") ||
+      (request.headers.get("x-table-pin") ?? "");
+    const pinCheck = await verifyTablePin(request, table, providedPin);
+    if (!pinCheck.ok) {
+      return NextResponse.json(
+        {
+          error: pinCheck.error,
+          ...(pinCheck.retryAfterSeconds
+            ? { retryAfterSeconds: pinCheck.retryAfterSeconds }
+            : {}),
+        },
+        { status: pinCheck.status }
+      );
+    }
+
+    if (orderId !== null) {
+      const ownsOrder = await verifyOrderBelongsToTable(orderId, table.id);
+      if (!ownsOrder) {
+        return NextResponse.json({ error: "invalid_order_id" }, { status: 400 });
+      }
+    }
+
     const created = await createGuestReview({
       orderId,
       tableCode: table.code,

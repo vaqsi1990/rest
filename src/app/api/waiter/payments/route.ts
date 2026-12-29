@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
 import {
   AlreadyPaidError,
+  CancelledOrderPaymentError,
   closeTableTabAtomic,
+  getTableById,
   logWaiterActivity,
   markOrderPaidAtomic,
   NoUnpaidOrdersError,
@@ -72,6 +74,10 @@ export async function POST(request: Request) {
       if (!Number.isInteger(tableId) || tableId <= 0) {
         return NextResponse.json({ error: "invalid_table_id" }, { status: 400 });
       }
+      const table = await getTableById(tableId);
+      if (!table) {
+        return NextResponse.json({ error: "not_found" }, { status: 404 });
+      }
       const result = await closeTableTabAtomic(tableId, paymentMethod, actor);
 
       await logWaiterActivity({
@@ -88,6 +94,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ error: "invalid_mode" }, { status: 400 });
   } catch (error) {
+    if (error instanceof CancelledOrderPaymentError) {
+      return NextResponse.json(
+        { error: "order_cancelled", message: error.message },
+        { status: 400 }
+      );
+    }
     if (error instanceof AlreadyPaidError) {
       return NextResponse.json(
         { error: "already_paid", message: error.message },

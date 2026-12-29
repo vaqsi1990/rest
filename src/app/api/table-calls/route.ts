@@ -1,4 +1,5 @@
 import { after, NextResponse } from "next/server";
+import { verifyTablePin } from "@/lib/admin-auth";
 import { loadTableByToken } from "@/lib/menu";
 import { SERVICE_REQUEST_TYPES, type ServiceRequestType } from "@/lib/menu-helpers";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
@@ -38,24 +39,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "validation_error" }, { status: 400 });
   }
 
-  const table = await loadTableByToken(qrToken);
-  if (!table || !table.isActive) {
-    return NextResponse.json({ error: "table_not_found" }, { status: 404 });
-  }
-
-  if (table.tablePin) {
-    const providedPin = typeof body.pin === "string" ? body.pin.trim() : "";
-    if (providedPin !== table.tablePin) {
-      return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
-    }
-  }
-
   const note =
     typeof body.note === "string" && body.note.trim().length > 0
       ? body.note.trim().slice(0, 240)
       : null;
 
   try {
+    const table = await loadTableByToken(qrToken);
+    if (!table || !table.isActive) {
+      return NextResponse.json({ error: "table_not_found" }, { status: 404 });
+    }
+
+    const pinCheck = await verifyTablePin(
+      request,
+      table,
+      typeof body.pin === "string" ? body.pin : ""
+    );
+    if (!pinCheck.ok) {
+      return NextResponse.json(
+        {
+          error: pinCheck.error,
+          ...(pinCheck.retryAfterSeconds
+            ? { retryAfterSeconds: pinCheck.retryAfterSeconds }
+            : {}),
+        },
+        { status: pinCheck.status }
+      );
+    }
+
     const created = await createServiceRequest({
       tableId: table.id,
       tableCode: table.code,

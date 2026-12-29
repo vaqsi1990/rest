@@ -93,19 +93,27 @@ export async function isRateLimitBlocked(
 }
 
 export function getClientIp(request: Request): string {
-  const vercelIp = request.headers.get("x-vercel-forwarded-for");
-  if (vercelIp) {
-    const first = vercelIp.split(",")[0]?.trim();
-    if (first) return first;
+  if (process.env.VERCEL === "1") {
+    const vercelIp = request.headers.get("x-vercel-forwarded-for");
+    if (vercelIp) {
+      const first = vercelIp.split(",")[0]?.trim();
+      if (first) return first;
+    }
   }
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
+  if (process.env.TRUST_CLOUDFLARE_IP === "1") {
+    const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+    if (cfIp) return cfIp;
+  }
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
   const xff = request.headers.get("x-forwarded-for");
   if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+    const parts = xff
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const rightmost = parts[parts.length - 1];
+    if (rightmost) return rightmost;
   }
   return "local";
 }

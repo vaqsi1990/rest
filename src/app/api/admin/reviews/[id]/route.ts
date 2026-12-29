@@ -23,16 +23,25 @@ export async function PATCH(
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
-  const updated = await updateGuestReview(id, {
-    isPublished: Boolean(body.isPublished),
-  });
-  if (!updated) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (typeof body.isPublished !== "boolean") {
+    return NextResponse.json({ error: "invalid_is_published" }, { status: 400 });
   }
 
-  revalidateTag("reviews", { expire: 0 });
-  revalidatePath("/[locale]", "layout");
-  return NextResponse.json({ review: updated });
+  try {
+    const updated = await updateGuestReview(id, {
+      isPublished: body.isPublished,
+    });
+    if (!updated) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+
+    revalidateTag("reviews", { expire: 0 });
+    revalidatePath("/[locale]", "layout");
+    return NextResponse.json({ review: updated });
+  } catch (error) {
+    console.error("Failed to update guest review:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }
 
 export async function DELETE(
@@ -48,12 +57,17 @@ export async function DELETE(
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
 
-  const ok = await deleteGuestReview(id);
-  if (!ok) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
-  }
+  try {
+    const ok = await deleteGuestReview(id);
+    if (!ok) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
 
-  revalidateTag("reviews", { expire: 0 });
-  revalidatePath("/[locale]", "layout");
-  return NextResponse.json({ ok: true });
+    revalidateTag("reviews", { expire: 0 });
+    revalidatePath("/[locale]", "layout");
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Failed to delete guest review:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

@@ -11,9 +11,9 @@ import {
 } from "./menu-helpers";
 import {
   getPublicSettingsDirect,
-  getTableByToken,
   listGuestReviews,
   listMenuItems,
+  listTables,
   type GuestReviewRecord,
   type MenuItemRecord,
   type PublicSettingsRecord,
@@ -98,10 +98,19 @@ export async function loadPublishedReviews(): Promise<GuestReviewRecord[]> {
   return listGuestReviews(true);
 }
 
+const QR_TOKEN_RE = /^[0-9a-f]{16,64}$/i;
+
+export async function loadAllTables(): Promise<TableRecord[]> {
+  "use cache";
+  cacheTag("tables");
+  return listTables();
+}
+
 export async function loadTableByToken(
   qrToken: string
 ): Promise<TableRecord | null> {
-  "use cache";
-  cacheTag("tables");
-  return getTableByToken(qrToken);
+  const trimmed = qrToken.trim();
+  if (!QR_TOKEN_RE.test(trimmed)) return null;
+  const tables = await loadAllTables();
+  return tables.find((t) => t.qrToken === trimmed) ?? null;
 }

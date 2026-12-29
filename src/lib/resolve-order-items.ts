@@ -110,9 +110,30 @@ export function resolveOrderLines(
   enforceSchedule = false
 ): ResolvedLineResult {
   const byId = new Map(availableMenu.map((m) => [m.id, m]));
+  // First canonicalize default variant keys and merge duplicates before checking min/max quantities
+  const merged = new Map<string, ParsedRequestedLine>();
+  for (const req of requested) {
+    const match = byId.get(req.menuItemId);
+    if (!match) {
+      return { ok: false, error: "menu_item_unavailable" };
+    }
+    const effectiveVariantKey =
+      match.variants.length > 0
+        ? req.variantKey ?? match.variants[0].key
+        : req.variantKey;
+    const key = cartLineKey(req.menuItemId, effectiveVariantKey, req.modifierKeys);
+    const prev = merged.get(key);
+    merged.set(key, {
+      menuItemId: req.menuItemId,
+      variantKey: effectiveVariantKey,
+      modifierKeys: req.modifierKeys,
+      quantity: Math.min(500, (prev?.quantity ?? 0) + req.quantity),
+    });
+  }
+
   const lines: Extract<ResolvedLineResult, { ok: true }>["lines"] = [];
 
-  for (const req of requested) {
+  for (const req of merged.values()) {
     const match = byId.get(req.menuItemId);
     if (!match) {
       return { ok: false, error: "menu_item_unavailable" };

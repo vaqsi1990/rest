@@ -36,6 +36,7 @@ import type {
   WaiterTableStatus,
   WaiterTableSummary,
 } from "@/lib/waiter-helpers";
+import { WaiterOrderModal } from "./WaiterOrderModal";
 
 type TabKey =
   | "ready"
@@ -84,12 +85,19 @@ const TABLE_STATUS_STYLE: Record<
 
 function playChime() {
   try {
+    const g = window as unknown as { __nrWaiterAudioCtx?: AudioContext };
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx =
+      g.__nrWaiterAudioCtx && g.__nrWaiterAudioCtx.state !== "closed"
+        ? g.__nrWaiterAudioCtx
+        : (g.__nrWaiterAudioCtx = new AudioCtx());
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -166,6 +174,11 @@ export function WaiterDashboard({
   const [payMethodByTable, setPayMethodByTable] = useState<
     Record<number, "cash" | "card">
   >({});
+  const [orderModal, setOrderModal] = useState<{
+    tableId: number | null;
+    guestName?: string | null;
+    sourceRequest?: ServiceRequestRecord | null;
+  } | null>(null);
 
   const etagRef = useRef<string | null>(null);
   const seenReadyIdsRef = useRef<Set<number>>(
@@ -281,6 +294,22 @@ export function WaiterDashboard({
     () => data.tables.find((s) => s.table.id === selectedTableId) ?? null,
     [data.tables, selectedTableId]
   );
+
+  useEffect(() => {
+    if (selectedTableId === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedTableId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selectedTableId]);
 
   const billingTables = useMemo(
     () => data.tables.filter((s) => s.unpaidOrderCount > 0),
@@ -638,9 +667,42 @@ export function WaiterDashboard({
     }
   }
 
+  const handleUnauthorized = useCallback(() => {
+    router.refresh();
+  }, [router]);
+
+  const handleCloseOrderModal = useCallback(() => {
+    setOrderModal(null);
+  }, [setOrderModal]);
+
   async function handleLogout() {
     await fetch("/api/waiter/logout", { method: "POST" });
     router.refresh();
+  }
+
+  function openOrderModalForRequest(req: ServiceRequestRecord) {
+    const matchedTable = data.tables.find(
+      (s) =>
+        s.table.id === req.tableId ||
+        (req.tableId === null &&
+          s.table.code.toUpperCase() === req.tableCode.toUpperCase())
+    );
+    if (!matchedTable) {
+      showToast(
+        "error",
+        tx(
+          locale,
+          `Table ${req.tableCode} is inactive or unavailable for orders.`,
+          `მაგიდა ${req.tableCode} არააქტიურია ან შეკვეთისთვის მიუწვდომელია.`
+        )
+      );
+      return;
+    }
+    setOrderModal({
+      tableId: matchedTable.table.id,
+      guestName: matchedTable.guestLabel ?? null,
+      sourceRequest: req,
+    });
   }
 
   const statCards: {
@@ -788,6 +850,18 @@ export function WaiterDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              disabled={data.tables.length === 0}
+              onClick={() =>
+                setOrderModal({
+                  tableId: data.tables.length === 1 ? data.tables[0].table.id : null,
+                })
+              }
+              className="btn-lux-solid cursor-pointer px-3.5! py-1.5! text-[11px]! disabled:opacity-50"
+            >
+              {tx(locale, "+ New Order", "+ შეკვეთა")}
+            </button>
             <StaffLangToggle />
             <span className="rounded-[6px] border border-champagne/25 bg-noir-2 px-3 py-1.5 text-xs text-champagne-light">
               {data.waiter.fullName}
@@ -1188,6 +1262,17 @@ export function WaiterDashboard({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openOrderModalForRequest(req)}
+                        className={`${
+                          req.type === "CALL_WAITER"
+                            ? "btn-lux-solid"
+                            : "btn-lux"
+                        } cursor-pointer px-4! py-2.5! text-xs!`}
+                      >
+                        {tx(locale, "Take Order", "შეკვეთის მიღება")}
+                      </button>
                       {req.status === "OPEN" && (
                         <button
                           type="button"
@@ -1433,6 +1518,9 @@ export function WaiterDashboard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-noir/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedTableId(null);
+          }}
         >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-champagne/15 pb-4">
@@ -1451,13 +1539,31 @@ export function WaiterDashboard({
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedTableId(null)}
-                className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/80 hover:border-ivory"
-              >
-                {tx(locale, "Close", "დახურვა")}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tableId = selectedTable.table.id;
+                    const guestName = selectedTable.guestLabel;
+                    const sourceRequest =
+                      selectedTable.openRequests.find(
+                        (r) => r.type === "CALL_WAITER"
+                      ) ?? null;
+                    setSelectedTableId(null);
+                    setOrderModal({ tableId, guestName, sourceRequest });
+                  }}
+                  className="btn-lux-solid cursor-pointer px-3.5! py-1.5! text-xs!"
+                >
+                  {tx(locale, "+ Take Order", "+ შეკვეთის მიღება")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTableId(null)}
+                  className="cursor-pointer rounded-[6px] border border-ivory/25 px-3 py-1.5 text-xs uppercase tracking-wider text-ivory/80 hover:border-ivory"
+                >
+                  {tx(locale, "Close", "დახურვა")}
+                </button>
+              </div>
             </div>
 
             <div className="mt-5 space-y-3">
@@ -1528,15 +1634,17 @@ export function WaiterDashboard({
                         <>
                           <button
                             type="button"
+                            disabled={busyKey === `pay-order-${order.id}`}
                             onClick={() => void handlePayOrder(order, "cash")}
-                            className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light"
+                            className="cursor-pointer rounded-[6px] border border-champagne/30 px-3 py-1.5 text-[11px] uppercase tracking-wider text-champagne-light disabled:opacity-50"
                           >
                             {tx(locale, "Pay Cash", "ნაღდი")}
                           </button>
                           <button
                             type="button"
+                            disabled={busyKey === `pay-order-${order.id}`}
                             onClick={() => void handlePayOrder(order, "card")}
-                            className="cursor-pointer rounded-[6px] border border-sky-400/40 px-3 py-1.5 text-[11px] uppercase tracking-wider text-sky-200"
+                            className="cursor-pointer rounded-[6px] border border-sky-400/40 px-3 py-1.5 text-[11px] uppercase tracking-wider text-sky-200 disabled:opacity-50"
                           >
                             {tx(locale, "Pay Card", "ბარათი")}
                           </button>
@@ -1564,19 +1672,21 @@ export function WaiterDashboard({
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
+                      disabled={busyKey === `close-tab-${selectedTable.table.id}`}
                       onClick={() =>
                         void handleCloseTableTab(selectedTable, "cash")
                       }
-                      className="btn-lux-solid flex-1 cursor-pointer py-2.5! text-xs!"
+                      className="btn-lux-solid flex-1 cursor-pointer py-2.5! text-xs! disabled:opacity-50"
                     >
                       {tx(locale, "Close Tab (Cash)", "დახურვა (ნაღდი)")}
                     </button>
                     <button
                       type="button"
+                      disabled={busyKey === `close-tab-${selectedTable.table.id}`}
                       onClick={() =>
                         void handleCloseTableTab(selectedTable, "card")
                       }
-                      className="btn-lux flex-1 cursor-pointer py-2.5! text-xs!"
+                      className="btn-lux flex-1 cursor-pointer py-2.5! text-xs! disabled:opacity-50"
                     >
                       {tx(locale, "Close Tab (Card)", "დახურვა (ბარათი)")}
                     </button>
@@ -1615,6 +1725,37 @@ export function WaiterDashboard({
             </div>
           </div>
         </div>
+      )}
+
+      {orderModal && (
+        <WaiterOrderModal
+          tables={data.tables}
+          currentWaiterId={data.waiter.id}
+          initialTableId={orderModal.tableId}
+          initialGuestName={orderModal.guestName}
+          sourceRequest={orderModal.sourceRequest}
+          onClose={handleCloseOrderModal}
+          onUnauthorized={handleUnauthorized}
+          onOrderCreated={async (order, resolvedRequest) => {
+            setOrderModal(null);
+            showToast(
+              "success",
+              resolvedRequest
+                ? tx(
+                    locale,
+                    `Order ${order.orderNumber} sent for Table ${order.tableCode} (call resolved).`,
+                    `შეკვეთა ${order.orderNumber} გაიგზავნა (მაგიდა ${order.tableCode}, გამოძახება დასრულდა).`
+                  )
+                : tx(
+                    locale,
+                    `Order ${order.orderNumber} sent for Table ${order.tableCode}.`,
+                    `შეკვეთა ${order.orderNumber} გაიგზავნა (მაგიდა ${order.tableCode}).`
+                  )
+            );
+            etagRef.current = null;
+            await syncOverview(true);
+          }}
+        />
       )}
     </div>
   );

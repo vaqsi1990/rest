@@ -1,4 +1,4 @@
-import { getRestaurantDateYMD } from "./menu-helpers";
+import { getRestaurantDateYMD, parseRestaurantLocalDateMs } from "./menu-helpers";
 import type { OrderStatus } from "./order-workflow";
 import type {
   ReservationRecord,
@@ -14,8 +14,21 @@ export type WaiterTableStatus =
   | "NEEDS_ATTENTION"
   | "BILL_REQUESTED";
 
+export type WaiterTableRecord = Omit<TableRecord, "qrToken" | "tablePin"> & {
+  hasPin: boolean;
+};
+
+export function sanitizeTableForWaiter(table: TableRecord): WaiterTableRecord {
+  const { qrToken: _qr, tablePin, ...rest } = table;
+  void _qr;
+  return {
+    ...rest,
+    hasPin: Boolean(tablePin),
+  };
+}
+
 export type WaiterTableSummary = {
-  table: TableRecord;
+  table: WaiterTableRecord;
   status: WaiterTableStatus;
   activeOrderCount: number;
   readyOrderCount: number;
@@ -93,15 +106,25 @@ export function computeWaiterTablesSummary(
     );
     const hasWaiterCall = openRequests.some((r) => r.type === "CALL_WAITER");
 
+    const sameDayReservations = reservations.filter((r) => {
+      if (r.status === "cancelled" || r.status === "completed") return false;
+      if (!r.tableNumber) return false;
+      const matchCode =
+        r.tableNumber.trim().toUpperCase() === table.code.toUpperCase() ||
+        r.tableNumber.trim().toUpperCase() === table.name.toUpperCase();
+      return matchCode && isSameDay(r.reservationDate, refDate);
+    });
     const todayReservation =
-      reservations.find((r) => {
-        if (r.status === "cancelled" || r.status === "completed") return false;
-        if (!r.tableNumber) return false;
-        const matchCode =
-          r.tableNumber.trim().toUpperCase() === table.code.toUpperCase() ||
-          r.tableNumber.trim().toUpperCase() === table.name.toUpperCase();
-        return matchCode && isSameDay(r.reservationDate, refDate);
-      }) ?? null;
+      sameDayReservations.find((r) => r.status === "seated") ??
+      [...sameDayReservations].sort((a, b) => {
+        const msA = parseRestaurantLocalDateMs(a.reservationDate);
+        const msB = parseRestaurantLocalDateMs(b.reservationDate);
+        if (Number.isNaN(msA) && Number.isNaN(msB)) return 0;
+        if (Number.isNaN(msA)) return 1;
+        if (Number.isNaN(msB)) return -1;
+        return msA - msB;
+      })[0] ??
+      null;
 
     let status: WaiterTableStatus = "AVAILABLE";
     if (hasBillRequest) {
@@ -137,7 +160,7 @@ export function computeWaiterTablesSummary(
       null;
 
     return {
-      table,
+      table: sanitizeTableForWaiter(table),
       status,
       activeOrderCount: activeOrders.length,
       readyOrderCount,

@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
+import { getRestaurantDateYMD } from "@/lib/menu-helpers";
 import {
-  listReservations,
+  listActiveWaiterOrders,
   listServiceRequests,
-  listTableOrders,
   listTables,
+  listUpcomingReservations,
 } from "@/lib/store";
-import {
-  computeWaiterTablesSummary,
-  isUpcomingOrTodayReservation,
-} from "@/lib/waiter-helpers";
+import { computeWaiterTablesSummary } from "@/lib/waiter-helpers";
 
 export async function GET() {
   const session = await getWaiterSession();
@@ -17,16 +15,15 @@ export async function GET() {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const [tables, orders, serviceRequests, allReservations] = await Promise.all([
-    listTables(),
-    listTableOrders({ limit: 150, includeHistory: false }),
-    listServiceRequests(),
-    listReservations(150),
-  ]);
   const now = new Date();
-  const reservations = allReservations.filter((r) =>
-    isUpcomingOrTodayReservation(r.reservationDate, now)
-  );
+  const todayYmd = getRestaurantDateYMD(now) ?? now.toISOString().slice(0, 10);
+
+  const [tables, orders, serviceRequests, reservations] = await Promise.all([
+    listTables(),
+    listActiveWaiterOrders(),
+    listServiceRequests(),
+    listUpcomingReservations(todayYmd, 150),
+  ]);
   const summaries = computeWaiterTablesSummary(
     tables,
     orders,
@@ -37,6 +34,6 @@ export async function GET() {
 
   return NextResponse.json(
     { tables: summaries },
-    { headers: { "Cache-Control": "no-cache" } }
+    { headers: { "Cache-Control": "private, no-cache" } }
   );
 }

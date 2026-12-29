@@ -320,6 +320,13 @@ export function AdminDashboard({
 
   // Settings
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsNumDrafts, setSettingsNumDrafts] = useState({
+    serviceChargePercent: String(initialData.settings.serviceChargePercent),
+    openingHour: String(initialData.settings.openingHour),
+    closingHour: String(initialData.settings.closingHour),
+    totalSeats: String(initialData.settings.totalSeats),
+    maxPartySize: String(initialData.settings.maxPartySize),
+  });
 
   function showToast(type: "success" | "error", message: string) {
     setToast({ type, message });
@@ -347,6 +354,14 @@ export function AdminDashboard({
       setServiceRequests(data.serviceRequests ?? []);
       setReviews(data.reviews ?? []);
       setSettings(data.settings);
+      setSettingsNumDrafts({
+        serviceChargePercent: String(data.settings.serviceChargePercent),
+        openingHour: String(data.settings.openingHour),
+        closingHour: String(data.settings.closingHour),
+        totalSeats: String(data.settings.totalSeats),
+        maxPartySize: String(data.settings.maxPartySize),
+      });
+      setResEdits({});
       if (!silent) showToast("success", "Data refreshed.");
     } catch {
       if (!silent) showToast("error", "Could not refresh data.");
@@ -363,6 +378,7 @@ export function AdminDashboard({
 
   // Visibility-aware polling (Vercel serverless friendly — no long-lived SSE lambdas)
   useEffect(() => {
+    let cancelled = false;
     const syncLive = () => {
       if (document.visibilityState !== "visible") return;
       Promise.all([
@@ -372,11 +388,16 @@ export function AdminDashboard({
             ? { "If-None-Match": ordersEtagRef.current }
             : undefined,
         }).then(async (r) => {
-          if (r.status === 304 || !r.ok) return;
+          if (r.status === 401) {
+            router.refresh();
+            throw new Error("unauthorized");
+          }
+          if (r.status === 304) return;
+          if (!r.ok) throw new Error("orders_sync_failed");
           const etag = r.headers.get("etag");
           if (etag) ordersEtagRef.current = etag;
           const d = (await r.json()) as { orders?: TableOrderRecord[] };
-          if (d.orders) setOrders(d.orders);
+          if (!cancelled && d.orders) setOrders(d.orders);
         }),
         fetch("/api/admin/service-requests", {
           cache: "no-store",
@@ -384,17 +405,26 @@ export function AdminDashboard({
             ? { "If-None-Match": callsEtagRef.current }
             : undefined,
         }).then(async (r) => {
-          if (r.status === 304 || !r.ok) return;
+          if (r.status === 401) {
+            router.refresh();
+            throw new Error("unauthorized");
+          }
+          if (r.status === 304) return;
+          if (!r.ok) throw new Error("calls_sync_failed");
           const etag = r.headers.get("etag");
           if (etag) callsEtagRef.current = etag;
           const d = (await r.json()) as {
             serviceRequests?: ServiceRequestRecord[];
           };
-          if (d.serviceRequests) setServiceRequests(d.serviceRequests);
+          if (!cancelled && d.serviceRequests) setServiceRequests(d.serviceRequests);
         }),
       ])
-        .then(() => setSseConnected(true))
-        .catch(() => setSseConnected(false));
+        .then(() => {
+          if (!cancelled) setSseConnected(true);
+        })
+        .catch(() => {
+          if (!cancelled) setSseConnected(false);
+        });
     };
 
     const init = window.setTimeout(syncLive, 0);
@@ -402,12 +432,13 @@ export function AdminDashboard({
     document.addEventListener("visibilitychange", syncLive);
     window.addEventListener("focus", syncLive);
     return () => {
+      cancelled = true;
       window.clearTimeout(init);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", syncLive);
       window.removeEventListener("focus", syncLive);
     };
-  }, []);
+  }, [router]);
 
   async function resolveRequest(id: number) {
     try {
@@ -455,7 +486,13 @@ export function AdminDashboard({
         return;
       }
       if (!res.ok) {
-        showToast("error", "Could not mark order as paid.");
+        const errBody = (await res.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        showToast(
+          "error",
+          errBody?.message ?? "Could not mark order as paid."
+        );
         return;
       }
       const d = (await res.json()) as { order: TableOrderRecord };
@@ -697,6 +734,14 @@ export function AdminDashboard({
       setReservations((prev) =>
         prev.map((r) => (r.id === id ? data.reservation : r))
       );
+      if ("tableNumber" in patch || "internalNotes" in patch) {
+        setResEdits((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
       showToast("success", successMsg);
     } catch {
       showToast("error", "Could not update reservation.");
@@ -715,6 +760,12 @@ export function AdminDashboard({
       }
       if (!res.ok) throw new Error("Failed");
       setReservations((prev) => prev.filter((r) => r.id !== id));
+      setResEdits((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       showToast("success", "Reservation deleted.");
     } catch {
       showToast("error", "Could not delete reservation.");
@@ -862,7 +913,11 @@ export function AdminDashboard({
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          slug: dishDraft.slug,
+          ...(dishDraft.id !== null
+            ? dishDraft.slug.trim()
+              ? { slug: dishDraft.slug.trim() }
+              : {}
+            : { slug: dishDraft.slug }),
           category: dishDraft.category,
           priceGel: computedPrice,
           pricingUnit: dishDraft.pricingUnit,
@@ -942,6 +997,38 @@ export function AdminDashboard({
 
   async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const serviceChargePercent = Number(settingsNumDrafts.serviceChargePercent);
+    const openingHour = Number(settingsNumDrafts.openingHour);
+    const closingHour = Number(settingsNumDrafts.closingHour);
+    const totalSeats = Number(settingsNumDrafts.totalSeats);
+    const maxPartySize = Number(settingsNumDrafts.maxPartySize);
+
+    if (
+      settingsNumDrafts.serviceChargePercent.trim() === "" ||
+      !Number.isInteger(serviceChargePercent) ||
+      serviceChargePercent < 0 ||
+      serviceChargePercent > 30 ||
+      settingsNumDrafts.openingHour.trim() === "" ||
+      !Number.isInteger(openingHour) ||
+      openingHour < 0 ||
+      openingHour > 23 ||
+      settingsNumDrafts.closingHour.trim() === "" ||
+      !Number.isInteger(closingHour) ||
+      closingHour < 1 ||
+      closingHour > 24 ||
+      settingsNumDrafts.totalSeats.trim() === "" ||
+      !Number.isInteger(totalSeats) ||
+      totalSeats < 1 ||
+      totalSeats > 500 ||
+      settingsNumDrafts.maxPartySize.trim() === "" ||
+      !Number.isInteger(maxPartySize) ||
+      maxPartySize < 1 ||
+      maxPartySize > 100
+    ) {
+      showToast("error", "Please enter valid whole numbers for capacity, hours, and service charge.");
+      return;
+    }
+
     setSavingSettings(true);
     try {
       const res = await fetch("/api/admin/settings", {
@@ -957,13 +1044,13 @@ export function AdminDashboard({
           hoursEn: settings.hoursEn,
           hoursKa: settings.hoursKa,
           hoursRu: settings.hoursRu,
-          maxPartySize: Number(settings.maxPartySize),
+          maxPartySize,
           reservationsOpen: settings.reservationsOpen,
           publicBaseUrl: settings.publicBaseUrl,
-          serviceChargePercent: Number(settings.serviceChargePercent),
-          openingHour: Number(settings.openingHour),
-          closingHour: Number(settings.closingHour),
-          totalSeats: Number(settings.totalSeats),
+          serviceChargePercent,
+          openingHour,
+          closingHour,
+          totalSeats,
           takeawayEnabled: settings.takeawayEnabled,
           wifiName: settings.wifiName,
           wifiPassword: settings.wifiPassword,
@@ -1043,6 +1130,7 @@ export function AdminDashboard({
 
   async function handleUploadPhoto(file: File) {
     if (!dishDraft) return;
+    const targetId = dishDraft.id;
     setUploadingPhoto(true);
     try {
       const optimized = await compressImageForUpload(file);
@@ -1052,7 +1140,9 @@ export function AdminDashboard({
         const uploaded = await startUpload([optimized]);
         const utUrl = uploaded?.[0]?.ufsUrl || uploaded?.[0]?.url;
         if (utUrl) {
-          setDishDraft((prev) => (prev ? { ...prev, imageUrl: utUrl } : prev));
+          setDishDraft((prev) =>
+            prev && prev.id === targetId ? { ...prev, imageUrl: utUrl } : prev
+          );
           showToast("success", "Dish photo uploaded to UploadThing.");
           return;
         }
@@ -1063,12 +1153,18 @@ export function AdminDashboard({
       const fd = new FormData();
       fd.append("file", optimized);
       const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const d = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
       if (!res.ok || !d?.url) {
         showToast("error", d?.message ?? "Photo upload failed.");
         return;
       }
-      setDishDraft((prev) => (prev ? { ...prev, imageUrl: d.url! } : prev));
+      setDishDraft((prev) =>
+        prev && prev.id === targetId ? { ...prev, imageUrl: d.url! } : prev
+      );
       showToast("success", "Dish photo uploaded.");
     } catch {
       showToast("error", "Photo upload failed.");
@@ -2068,6 +2164,15 @@ export function AdminDashboard({
                                           {it.variantLabelEn}
                                         </span>
                                       )}
+                                      {it.selectedModifiers &&
+                                        it.selectedModifiers.length > 0 && (
+                                          <span className="mt-0.5 block pl-4 text-xs text-ivory-dim">
+                                            +{" "}
+                                            {it.selectedModifiers
+                                              .map((m) => staffModifierName(locale, m))
+                                              .join(", ")}
+                                          </span>
+                                        )}
                                     </span>
                                     <span className="shrink-0 text-champagne-light">
                                       {(
@@ -2439,12 +2544,12 @@ export function AdminDashboard({
                     type="number"
                     min={0}
                     max={30}
-                    value={settings.serviceChargePercent}
+                    value={settingsNumDrafts.serviceChargePercent}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        serviceChargePercent: Number(e.target.value) || 0,
-                      })
+                      setSettingsNumDrafts((prev) => ({
+                        ...prev,
+                        serviceChargePercent: e.target.value,
+                      }))
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   />
@@ -2458,12 +2563,12 @@ export function AdminDashboard({
                     type="number"
                     min={0}
                     max={23}
-                    value={settings.openingHour}
+                    value={settingsNumDrafts.openingHour}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        openingHour: Number(e.target.value) || 0,
-                      })
+                      setSettingsNumDrafts((prev) => ({
+                        ...prev,
+                        openingHour: e.target.value,
+                      }))
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   />
@@ -2477,12 +2582,12 @@ export function AdminDashboard({
                     type="number"
                     min={1}
                     max={24}
-                    value={settings.closingHour}
+                    value={settingsNumDrafts.closingHour}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        closingHour: Number(e.target.value) || 23,
-                      })
+                      setSettingsNumDrafts((prev) => ({
+                        ...prev,
+                        closingHour: e.target.value,
+                      }))
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   />
@@ -2496,12 +2601,12 @@ export function AdminDashboard({
                     type="number"
                     min={1}
                     max={500}
-                    value={settings.totalSeats}
+                    value={settingsNumDrafts.totalSeats}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        totalSeats: Number(e.target.value) || 40,
-                      })
+                      setSettingsNumDrafts((prev) => ({
+                        ...prev,
+                        totalSeats: e.target.value,
+                      }))
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   />
@@ -2515,12 +2620,12 @@ export function AdminDashboard({
                     type="number"
                     min={1}
                     max={100}
-                    value={settings.maxPartySize}
+                    value={settingsNumDrafts.maxPartySize}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        maxPartySize: Number(e.target.value) || 1,
-                      })
+                      setSettingsNumDrafts((prev) => ({
+                        ...prev,
+                        maxPartySize: e.target.value,
+                      }))
                     }
                     className="w-full rounded-[6px] border border-champagne/25 bg-noir px-4 py-2.5 text-sm text-ivory outline-none focus:border-champagne"
                   />
@@ -3169,19 +3274,33 @@ export function AdminDashboard({
                       />
                     </label>
                   </div>
-                  {dishDraft.imageUrl && (
-                    <div className="relative mt-2 h-20 w-28 overflow-hidden rounded-[6px] border border-champagne/25">
-                      <Image
-                        src={dishDraft.imageUrl}
-                        alt="Preview"
-                        fill
-                        sizes="112px"
-                        quality={85}
-                        unoptimized={!isNextImageOptimizable(dishDraft.imageUrl)}
-                        className="object-cover"
-                      />
-                    </div>
-                  )}
+                  {(() => {
+                    const trimmed = dishDraft.imageUrl.trim();
+                    const isValidPreview =
+                      /^\/(?!\/)/.test(trimmed) ||
+                      (() => {
+                        try {
+                          const u = new URL(trimmed);
+                          return u.protocol === "https:" || u.protocol === "http:";
+                        } catch {
+                          return false;
+                        }
+                      })();
+                    if (!trimmed || !isValidPreview) return null;
+                    return (
+                      <div className="relative mt-2 h-20 w-28 overflow-hidden rounded-[6px] border border-champagne/25">
+                        <Image
+                          src={trimmed}
+                          alt="Preview"
+                          fill
+                          sizes="112px"
+                          quality={85}
+                          unoptimized={!isNextImageOptimizable(trimmed)}
+                          className="object-cover"
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>

@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { KitchenDisplay } from "@/components/kitchen/KitchenDisplay";
 import { KitchenLogin } from "@/components/kitchen/KitchenLogin";
 import { getKitchenSession } from "@/lib/admin-auth";
-import { getSettings, listTableOrders } from "@/lib/store";
+import { getSettings, listKitchenOrders } from "@/lib/store";
 
 function KitchenLoading() {
   return (
@@ -26,7 +26,7 @@ async function KitchenGate() {
   }
 
   const [orders, settings] = await Promise.all([
-    listTableOrders({ limit: 80, includeHistory: false }),
+    listKitchenOrders(50),
     getSettings(),
   ]);
 

@@ -19,8 +19,13 @@ export async function GET() {
   const denied = await requireAdminApi();
   if (denied) return denied;
 
-  const settings = await getSettings();
-  return NextResponse.json({ settings, storage: getStorageMode() });
+  try {
+    const settings = await getSettings();
+    return NextResponse.json({ settings, storage: getStorageMode() });
+  } catch (error) {
+    console.error("Failed to fetch settings:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -50,22 +55,23 @@ export async function PATCH(request: Request) {
     patch.restaurantName = val.slice(0, 120);
   }
 
-  for (const field of [
-    "phone",
-    "addressEn",
-    "addressKa",
-    "addressRu",
-    "hoursEn",
-    "hoursKa",
-    "hoursRu",
-    "wifiName",
-    "wifiPassword",
-    "telegramBotToken",
-    "telegramChatId",
-  ] as const) {
+  const FIELD_LIMITS: Record<string, number> = {
+    phone: 60,
+    addressEn: 300,
+    addressKa: 300,
+    addressRu: 300,
+    hoursEn: 120,
+    hoursKa: 120,
+    hoursRu: 120,
+    wifiName: 80,
+    wifiPassword: 80,
+    telegramBotToken: 300,
+    telegramChatId: 80,
+  };
+  for (const field of Object.keys(FIELD_LIMITS) as (keyof typeof FIELD_LIMITS)[]) {
     if (body[field] !== undefined) {
       const val = typeof body[field] === "string" ? body[field].trim() : "";
-      patch[field] = val.slice(0, 300);
+      patch[field] = val.slice(0, FIELD_LIMITS[field]);
     }
   }
 

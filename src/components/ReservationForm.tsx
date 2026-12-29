@@ -92,6 +92,7 @@ export function ReservationModal({
   const [selectedLines, setSelectedLines] = useState<
     Record<string, SelectedEntry>
   >({});
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -232,6 +233,39 @@ export function ReservationModal({
         current <= minQ ? 0 : current + delta
       );
     }
+    setQtyDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function commitQtyDraft(
+    item: PreorderMenuItem,
+    variantKey: string | null,
+    modifierKeys: string[],
+    raw: string
+  ) {
+    const key = cartLineKey(item.id, variantKey, modifierKeys);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setLineQty(item, variantKey, modifierKeys, 0);
+    } else {
+      const parsed = Number(trimmed);
+      setLineQty(
+        item,
+        variantKey,
+        modifierKeys,
+        Number.isFinite(parsed) ? parsed : 0
+      );
+    }
+    setQtyDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -239,7 +273,27 @@ export function ReservationModal({
     setStatus({ type: "idle" });
     setIsSubmitting(true);
 
-    const itemsPayload = Object.values(selectedLines)
+    const committedLines: Record<string, SelectedEntry> = { ...selectedLines };
+    for (const [key, raw] of Object.entries(qtyDrafts)) {
+      const existing = committedLines[key];
+      if (!existing) continue;
+      const item = menuById.get(existing.menuItemId);
+      if (!item) continue;
+      const trimmed = raw.trim();
+      const parsed = trimmed === "" ? 0 : Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        delete committedLines[key];
+      } else {
+        const minQ = item.minQuantity || 1;
+        const maxQ = item.maxQuantity || 50;
+        committedLines[key] = {
+          ...existing,
+          quantity: Math.max(minQ, Math.min(maxQ, Math.floor(parsed))),
+        };
+      }
+    }
+
+    const itemsPayload = Object.values(committedLines)
       .filter((entry) => entry.quantity > 0)
       .map((entry) => ({
         menuItemId: entry.menuItemId,
@@ -381,7 +435,9 @@ export function ReservationModal({
               {t("quickGuestsLabel")}
             </span>
             <div className="flex flex-wrap gap-3">
-              {QUICK_PARTY_SIZES.map((size) => {
+              {QUICK_PARTY_SIZES.filter(
+                (size) => Number(size) <= Math.max(1, settings.maxPartySize)
+              ).map((size) => {
                 const active = guests === size;
                 return (
                   <button
@@ -614,18 +670,37 @@ export function ReservationModal({
                                   −
                                 </button>
                                 <input
-                                  type="number"
-                                  min={0}
-                                  max={item.maxQuantity}
-                                  value={qty}
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={qtyDrafts[lineKey] ?? String(qty)}
                                   onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    setLineQty(
+                                    const cleaned = e.target.value.replace(
+                                      /[^\d]/g,
+                                      ""
+                                    );
+                                    setQtyDrafts((prev) => ({
+                                      ...prev,
+                                      [lineKey]: cleaned,
+                                    }));
+                                  }}
+                                  onBlur={() =>
+                                    commitQtyDraft(
                                       item,
                                       activeVariant?.key ?? null,
                                       activeMods,
-                                      Number.isFinite(v) ? v : 0
-                                    );
+                                      qtyDrafts[lineKey] ?? String(qty)
+                                    )
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      commitQtyDraft(
+                                        item,
+                                        activeVariant?.key ?? null,
+                                        activeMods,
+                                        qtyDrafts[lineKey] ?? String(qty)
+                                      );
+                                    }
                                   }}
                                   className="h-8 w-12 rounded-[6px] border border-champagne/30 bg-noir-2 text-center text-sm font-medium text-champagne-light outline-none focus:border-champagne"
                                 />

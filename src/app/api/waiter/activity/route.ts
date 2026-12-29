@@ -11,6 +11,6 @@ export async function GET() {
   const activity = await listWaiterActivity(session.waiterId, 100);
   return NextResponse.json(
     { activity },
-    { headers: { "Cache-Control": "no-cache" } }
+    { headers: { "Cache-Control": "private, no-cache" } }
   );
 }

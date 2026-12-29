@@ -177,6 +177,7 @@ export function TableOrderClient({
   const [pinDraft, setPinDraft] = useState("");
   const [pinLocked, setPinLocked] = useState(table.pinRequired);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   // Combined Table Tab & Waiter Call
   const [tabOrders, setTabOrders] = useState<TrackedOrder[]>([]);
@@ -382,7 +383,7 @@ export function TableOrderClient({
           summary?: TabSummary;
         };
         if (data.pinRequired) {
-          if (table.pinRequired) clearStalePin();
+          clearStalePin();
           return;
         }
         setTabOrders(data.orders ?? []);
@@ -392,7 +393,7 @@ export function TableOrderClient({
         // ignore network hiccup
       }
     },
-    [table.qrToken, table.pinRequired, clearStalePin]
+    [table.qrToken, clearStalePin]
   );
 
   const hasActiveOrders =
@@ -432,39 +433,47 @@ export function TableOrderClient({
 
   async function handleUnlockPin(e: FormEvent) {
     e.preventDefault();
+    if (unlocking) return;
     setPinError(null);
     const candidate = pinDraft.trim();
     if (!candidate) return;
-    const res = await fetch(
-      `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}`,
-      {
-        cache: "no-store",
-        headers: { "x-table-pin": candidate },
-      }
-    );
-    if (res.status === 429) {
-      setPinError(t("errorRateLimited"));
-      return;
-    }
-    const data = (await res.json().catch(() => null)) as {
-      pinRequired?: boolean;
-      orders?: TrackedOrder[];
-      summary?: TabSummary;
-    } | null;
-    if (!res.ok || data?.pinRequired) {
-      setPinError(t("pinInvalid"));
-      return;
-    }
-    setPin(candidate);
-    setPinLocked(false);
-    tabEtagRef.current = res.headers.get("etag");
-    setTabOrders(data?.orders ?? []);
-    setTabSummary(data?.summary ?? null);
-    setRecentOrders([]);
+    setUnlocking(true);
     try {
-      window.sessionStorage.setItem(pinStorageKey, candidate);
+      const res = await fetch(
+        `/api/table-orders/tab?token=${encodeURIComponent(table.qrToken)}`,
+        {
+          cache: "no-store",
+          headers: { "x-table-pin": candidate },
+        }
+      );
+      if (res.status === 429) {
+        setPinError(t("errorRateLimited"));
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        pinRequired?: boolean;
+        orders?: TrackedOrder[];
+        summary?: TabSummary;
+      } | null;
+      if (!res.ok || data?.pinRequired) {
+        setPinError(t("pinInvalid"));
+        return;
+      }
+      setPin(candidate);
+      setPinLocked(false);
+      tabEtagRef.current = res.headers.get("etag");
+      setTabOrders(data?.orders ?? []);
+      setTabSummary(data?.summary ?? null);
+      setRecentOrders([]);
+      try {
+        window.sessionStorage.setItem(pinStorageKey, candidate);
+      } catch {
+        // ignore
+      }
     } catch {
-      // ignore
+      setPinError(t("errorGeneric"));
+    } finally {
+      setUnlocking(false);
     }
   }
 
@@ -872,8 +881,12 @@ export function TableOrderClient({
               className="w-full rounded-[6px] border border-champagne/30 bg-noir px-4 py-3 text-center font-mono text-xl tracking-[0.35em] text-champagne-light outline-none focus:border-champagne"
             />
             {pinError && <p className="text-sm text-red-200">{pinError}</p>}
-            <button type="submit" className="btn-lux-solid w-full cursor-pointer">
-              {t("pinSubmit")}
+            <button
+              type="submit"
+              disabled={unlocking}
+              className="btn-lux-solid w-full cursor-pointer disabled:opacity-60"
+            >
+              {unlocking ? "…" : t("pinSubmit")}
             </button>
           </form>
         </div>
@@ -1611,7 +1624,10 @@ export function TableOrderClient({
 
             <button
               type="button"
-              onClick={() => setReviewOpen(true)}
+              onClick={() => {
+                setError(null);
+                setReviewOpen(true);
+              }}
               className="btn-lux-solid cursor-pointer"
             >
               {t("reviewOrder")}
@@ -1625,7 +1641,10 @@ export function TableOrderClient({
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-noir/85 p-0 backdrop-blur-md sm:items-center sm:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setReviewOpen(false);
+            if (e.target === e.currentTarget) {
+              setError(null);
+              setReviewOpen(false);
+            }
           }}
         >
           <div
@@ -1635,7 +1654,10 @@ export function TableOrderClient({
           >
             <button
               type="button"
-              onClick={() => setReviewOpen(false)}
+              onClick={() => {
+                setError(null);
+                setReviewOpen(false);
+              }}
               aria-label="Close"
               className="absolute top-5 right-5 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/25 text-ivory/80 hover:border-champagne"
             >
@@ -1801,6 +1823,7 @@ export function TableOrderClient({
                   onClick={() => {
                     setCart({});
                     setQtyDrafts({});
+                    setError(null);
                     setReviewOpen(false);
                   }}
                   className="cursor-pointer text-xs uppercase tracking-[0.16em] text-ivory-dim hover:text-red-200"

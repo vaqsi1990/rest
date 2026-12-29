@@ -2,6 +2,7 @@ import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
 import { logWaiterActivity, updateTableInternalNote } from "@/lib/store";
+import { sanitizeTableForWaiter } from "@/lib/waiter-helpers";
 
 export async function PATCH(
   request: Request,
@@ -31,20 +32,25 @@ export async function PATCH(
       ? body.internalNote.trim().slice(0, 500)
       : null;
 
-  const updated = await updateTableInternalNote(id, note);
-  if (!updated) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  try {
+    const updated = await updateTableInternalNote(id, note);
+    if (!updated) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+
+    revalidateTag("tables", { expire: 0 });
+    await logWaiterActivity({
+      waiterId: session.waiterId,
+      waiterName: session.staffName,
+      actionType: "TABLE_NOTE_UPDATED",
+      tableCode: updated.code,
+      reference: `TABLE-${updated.id}`,
+      details: note ?? "Cleared internal table note",
+    });
+
+    return NextResponse.json({ table: sanitizeTableForWaiter(updated) });
+  } catch (error) {
+    console.error("Failed to update table internal note:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
   }
-
-  revalidateTag("tables", { expire: 0 });
-  await logWaiterActivity({
-    waiterId: session.waiterId,
-    waiterName: session.staffName,
-    actionType: "TABLE_NOTE_UPDATED",
-    tableCode: updated.code,
-    reference: `TABLE-${updated.id}`,
-    details: note ?? "Cleared internal table note",
-  });
-
-  return NextResponse.json({ table: updated });
 }

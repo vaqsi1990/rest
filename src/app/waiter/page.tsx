@@ -3,18 +3,18 @@ import { Suspense } from "react";
 import { WaiterDashboard } from "@/components/waiter/WaiterDashboard";
 import { WaiterLogin } from "@/components/waiter/WaiterLogin";
 import { getWaiterSession } from "@/lib/admin-auth";
+import { getRestaurantDateYMD } from "@/lib/menu-helpers";
 import {
   getSettings,
-  listReservations,
+  listActiveWaiterOrders,
   listServiceRequests,
-  listTableOrders,
   listTables,
+  listUpcomingReservations,
   listWaiterActivity,
 } from "@/lib/store";
 import {
   computeWaiterOverviewStats,
   computeWaiterTablesSummary,
-  isUpcomingOrTodayReservation,
 } from "@/lib/waiter-helpers";
 
 function WaiterLoading() {
@@ -37,20 +37,19 @@ async function WaiterGate() {
     return <WaiterLogin />;
   }
 
-  const [tables, orders, serviceRequests, allReservations, activity, settings] =
+  const now = new Date();
+  const todayYmd = getRestaurantDateYMD(now) ?? now.toISOString().slice(0, 10);
+
+  const [tables, orders, serviceRequests, reservations, activity, settings] =
     await Promise.all([
       listTables(),
-      listTableOrders({ limit: 150, includeHistory: false }),
+      listActiveWaiterOrders(),
       listServiceRequests(),
-      listReservations(150),
+      listUpcomingReservations(todayYmd, 150),
       listWaiterActivity(session.waiterId, 80),
       getSettings(),
     ]);
 
-  const now = new Date();
-  const reservations = allReservations.filter((r) =>
-    isUpcomingOrTodayReservation(r.reservationDate, now)
-  );
   const tableSummaries = computeWaiterTablesSummary(
     tables,
     orders,

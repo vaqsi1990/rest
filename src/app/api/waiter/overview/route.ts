@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
+import { getRestaurantDateYMD } from "@/lib/menu-helpers";
 import {
   getWaiterBoardVersionTag,
-  listReservations,
+  listActiveWaiterOrders,
   listServiceRequests,
-  listTableOrders,
   listTables,
+  listUpcomingReservations,
   listWaiterActivity,
 } from "@/lib/store";
 import {
   computeWaiterOverviewStats,
   computeWaiterTablesSummary,
-  isUpcomingOrTodayReservation,
 } from "@/lib/waiter-helpers";
 
 export async function GET(request: Request) {
@@ -24,23 +24,22 @@ export async function GET(request: Request) {
   if (request.headers.get("if-none-match") === etag) {
     return new NextResponse(null, {
       status: 304,
-      headers: { ETag: etag, "Cache-Control": "no-cache" },
+      headers: { ETag: etag, "Cache-Control": "private, no-cache" },
     });
   }
 
-  const [tables, orders, serviceRequests, allReservations, activity] =
+  const now = new Date();
+  const todayYmd = getRestaurantDateYMD(now) ?? now.toISOString().slice(0, 10);
+
+  const [tables, orders, serviceRequests, reservations, activity] =
     await Promise.all([
       listTables(),
-      listTableOrders({ limit: 150, includeHistory: false }),
+      listActiveWaiterOrders(),
       listServiceRequests(),
-      listReservations(150),
+      listUpcomingReservations(todayYmd, 150),
       listWaiterActivity(session.waiterId, 80),
     ]);
 
-  const now = new Date();
-  const reservations = allReservations.filter((r) =>
-    isUpcomingOrTodayReservation(r.reservationDate, now)
-  );
   const tableSummaries = computeWaiterTablesSummary(
     tables,
     orders,
@@ -82,7 +81,7 @@ export async function GET(request: Request) {
     {
       headers: {
         ETag: etag,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-cache",
       },
     }
   );

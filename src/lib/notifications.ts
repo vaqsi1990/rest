@@ -23,9 +23,12 @@ export async function sendTelegramAlert(
     if (!token || !chatId) {
       return { ok: false, error: "telegram_not_configured" };
     }
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) {
+      return { ok: false, error: "invalid_telegram_token" };
+    }
 
     const res = await fetch(
-      `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
+      `https://api.telegram.org/bot${token}/sendMessage`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },

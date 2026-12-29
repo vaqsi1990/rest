@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { routing } from "@/i18n/routing";
+import { verifyTablePin } from "@/lib/admin-auth";
 import { getPublicSettings, loadOrderMenuItems, loadTableByToken } from "@/lib/menu";
 import { formatQuantityLabel } from "@/lib/menu-helpers";
 import { escapeHtml, sendTelegramAlert } from "@/lib/notifications";
@@ -38,7 +39,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_table_token" }, { status: 400 });
   }
 
-  const table = await loadTableByToken(qrToken);
+  let table;
+  try {
+    table = await loadTableByToken(qrToken);
+  } catch (error) {
+    console.error("Failed to load table:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
   if (!table) {
     return NextResponse.json({ error: "table_not_found" }, { status: 404 });
   }
@@ -46,11 +53,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "table_inactive" }, { status: 403 });
   }
 
-  if (table.tablePin) {
-    const providedPin = typeof body.pin === "string" ? body.pin.trim() : "";
-    if (providedPin !== table.tablePin) {
-      return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
-    }
+  const pinCheck = await verifyTablePin(
+    request,
+    table,
+    typeof body.pin === "string" ? body.pin : ""
+  );
+  if (!pinCheck.ok) {
+    return NextResponse.json(
+      {
+        error: pinCheck.error,
+        ...(pinCheck.retryAfterSeconds
+          ? { retryAfterSeconds: pinCheck.retryAfterSeconds }
+          : {}),
+      },
+      { status: pinCheck.status }
+    );
   }
 
   const requestedItems = parseRequestedLines(body.items, false);

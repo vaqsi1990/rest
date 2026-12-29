@@ -5,6 +5,7 @@ import {
   ForbiddenRoleError,
   InvalidTransitionError,
   OrderConflictError,
+  PaidOrderModificationError,
   transitionTableOrderStatus,
 } from "@/lib/store";
 
@@ -45,10 +46,21 @@ export async function PATCH(
   }
 
   const toStatus = normalizeOrderStatus(body.status);
-  const expectedStatus =
-    typeof body.expectedStatus === "string"
-      ? normalizeOrderStatus(body.expectedStatus)
-      : undefined;
+  let expectedStatus: ReturnType<typeof normalizeOrderStatus> | undefined;
+  if (body.expectedStatus !== undefined && body.expectedStatus !== null) {
+    if (
+      typeof body.expectedStatus !== "string" ||
+      !(ORDER_STATUSES as readonly string[]).includes(
+        body.expectedStatus.trim().toUpperCase()
+      )
+    ) {
+      return NextResponse.json(
+        { error: "invalid_expected_status" },
+        { status: 400 }
+      );
+    }
+    expectedStatus = normalizeOrderStatus(body.expectedStatus);
+  }
   const expectedVersion =
     typeof body.expectedVersion === "number" &&
     Number.isInteger(body.expectedVersion)
@@ -77,6 +89,12 @@ export async function PATCH(
     if (error instanceof OrderConflictError) {
       return NextResponse.json(
         { error: "conflict", message: error.message },
+        { status: 409 }
+      );
+    }
+    if (error instanceof PaidOrderModificationError) {
+      return NextResponse.json(
+        { error: "paid_order_locked", message: error.message },
         { status: 409 }
       );
     }

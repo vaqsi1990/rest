@@ -3,12 +3,14 @@ import { getAdminSession } from "@/lib/admin-auth";
 import { normalizeOrderStatus, ORDER_STATUSES } from "@/lib/order-workflow";
 import {
   AlreadyPaidError,
+  CancelledOrderPaymentError,
   CompletedOrderDeleteError,
   deleteTableOrder,
   ForbiddenRoleError,
   InvalidTransitionError,
   markOrderPaidAtomic,
   OrderConflictError,
+  PaidOrderModificationError,
   transitionTableOrderStatus,
 } from "@/lib/store";
 
@@ -47,9 +49,18 @@ export async function PATCH(
   }
 
   if (body.paymentStatus === "PAID") {
-    const method = body.paymentMethod === "card" ? "card" : "cash";
+    const rawMethod =
+      typeof body.paymentMethod === "string"
+        ? body.paymentMethod.trim().toLowerCase()
+        : "cash";
+    if (rawMethod !== "cash" && rawMethod !== "card") {
+      return NextResponse.json(
+        { error: "invalid_payment_method" },
+        { status: 400 }
+      );
+    }
     try {
-      const paid = await markOrderPaidAtomic(id, method, {
+      const paid = await markOrderPaidAtomic(id, rawMethod, {
         actorName: session.staffName,
         actorRole: "admin",
       });
@@ -58,6 +69,12 @@ export async function PATCH(
       }
       return NextResponse.json({ order: paid });
     } catch (error) {
+      if (error instanceof CancelledOrderPaymentError) {
+        return NextResponse.json(
+          { error: "order_cancelled", message: error.message },
+          { status: 400 }
+        );
+      }
       if (error instanceof AlreadyPaidError) {
         return NextResponse.json(
           { error: "already_paid", message: error.message },
@@ -79,10 +96,21 @@ export async function PATCH(
   }
 
   const toStatus = normalizeOrderStatus(body.status);
-  const expectedStatus =
-    typeof body.expectedStatus === "string"
-      ? normalizeOrderStatus(body.expectedStatus)
-      : undefined;
+  let expectedStatus: ReturnType<typeof normalizeOrderStatus> | undefined;
+  if (body.expectedStatus !== undefined && body.expectedStatus !== null) {
+    if (
+      typeof body.expectedStatus !== "string" ||
+      !(ORDER_STATUSES as readonly string[]).includes(
+        body.expectedStatus.trim().toUpperCase()
+      )
+    ) {
+      return NextResponse.json(
+        { error: "invalid_expected_status" },
+        { status: 400 }
+      );
+    }
+    expectedStatus = normalizeOrderStatus(body.expectedStatus);
+  }
   const expectedVersion =
     typeof body.expectedVersion === "number" &&
     Number.isInteger(body.expectedVersion)
@@ -111,6 +139,12 @@ export async function PATCH(
     if (error instanceof OrderConflictError) {
       return NextResponse.json(
         { error: "conflict", message: error.message },
+        { status: 409 }
+      );
+    }
+    if (error instanceof PaidOrderModificationError) {
+      return NextResponse.json(
+        { error: "paid_order_locked", message: error.message },
         { status: 409 }
       );
     }
@@ -157,6 +191,12 @@ export async function DELETE(
       return NextResponse.json(
         { error: "cannot_delete_completed_order", message: error.message },
         { status: 400 }
+      );
+    }
+    if (error instanceof PaidOrderModificationError) {
+      return NextResponse.json(
+        { error: "paid_order_locked", message: error.message },
+        { status: 409 }
       );
     }
     console.error("Failed to delete table order:", error);

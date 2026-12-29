@@ -14,7 +14,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   }
 
-  const settings = await getPublicSettings();
+  let settings;
+  try {
+    settings = await getPublicSettings();
+  } catch (error) {
+    console.error("Failed to load settings:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
   if (!settings.takeawayEnabled) {
     return NextResponse.json({ error: "takeaway_disabled" }, { status: 403 });
   }

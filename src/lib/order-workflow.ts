@@ -94,7 +94,7 @@ export type OrderDelayInfo = {
 };
 
 function diffMinutes(startIso: string | null, endMs: number): number {
-  if (!startIso) return 0;
+  if (!startIso || !Number.isFinite(endMs)) return 0;
   const startMs = new Date(startIso).getTime();
   if (Number.isNaN(startMs)) return 0;
   return Math.max(0, Math.floor((endMs - startMs) / 60000));

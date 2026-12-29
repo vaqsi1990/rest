@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 import {
   createAdminSessionCookie,
+  getAdminSession,
   hashPassword,
-  requireAdminApi,
   verifyAdminPassword,
 } from "@/lib/admin-auth";
-import {
-  deleteSessionsByRole,
-  updateStaffPasswordHash,
-} from "@/lib/store";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { deleteSessionsByRole, updateStaffPasswordHash } from "@/lib/store";
 
 export async function POST(request: Request) {
-  const denied = await requireAdminApi();
-  if (denied) return denied;
+  const session = await getAdminSession();
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
 
   let body: {
     currentAdminPassword?: unknown;
@@ -29,8 +29,21 @@ export async function POST(request: Request) {
     typeof body.currentAdminPassword === "string"
       ? body.currentAdminPassword
       : "";
+  const rl = await checkRateLimit(
+    `admin-pw-change:${getClientIp(request)}`,
+    10,
+    15 * 60 * 1000
+  );
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
+      { status: 429 }
+    );
+  }
+
   if (
     !currentAdminPassword ||
+    currentAdminPassword.length > 128 ||
     !(await verifyAdminPassword(currentAdminPassword))
   ) {
     return NextResponse.json(
@@ -43,13 +56,9 @@ export async function POST(request: Request) {
   }
 
   const newAdmin =
-    typeof body.newAdminPassword === "string"
-      ? body.newAdminPassword.trim()
-      : "";
+    typeof body.newAdminPassword === "string" ? body.newAdminPassword : "";
   const newKitchen =
-    typeof body.newKitchenPassword === "string"
-      ? body.newKitchenPassword.trim()
-      : "";
+    typeof body.newKitchenPassword === "string" ? body.newKitchenPassword : "";
 
   if (!newAdmin && !newKitchen) {
     return NextResponse.json(
@@ -61,41 +70,46 @@ export async function POST(request: Request) {
     );
   }
 
-  if (newAdmin && newAdmin.length < 6) {
+  if (newAdmin && (newAdmin.length < 6 || newAdmin.length > 128)) {
     return NextResponse.json(
       {
-        error: "admin_password_too_short",
-        message: "Admin password must be at least 6 characters.",
+        error: "invalid_admin_password",
+        message: "Admin password must be 6–128 characters.",
       },
       { status: 400 }
     );
   }
 
-  if (newKitchen && newKitchen.length < 4) {
+  if (newKitchen && (newKitchen.length < 4 || newKitchen.length > 128)) {
     return NextResponse.json(
       {
-        error: "kitchen_password_too_short",
-        message: "Kitchen password must be at least 4 characters.",
+        error: "invalid_kitchen_password",
+        message: "Kitchen password must be 4–128 characters.",
       },
       { status: 400 }
     );
   }
 
-  if (newAdmin) {
-    await updateStaffPasswordHash("admin", hashPassword(newAdmin));
-    // Revoke all old admin sessions, then keep this admin signed in
-    await deleteSessionsByRole("admin");
-    await createAdminSessionCookie("Administrator");
-  }
-  if (newKitchen) {
-    await updateStaffPasswordHash("kitchen", hashPassword(newKitchen));
-    // Immediately force all kitchen devices to re-authenticate
-    await deleteSessionsByRole("kitchen");
-  }
+  try {
+    if (newAdmin) {
+      await updateStaffPasswordHash("admin", hashPassword(newAdmin));
+      // Revoke all old admin sessions, then keep this admin signed in with their own staffName
+      await deleteSessionsByRole("admin");
+      await createAdminSessionCookie(session.staffName);
+    }
+    if (newKitchen) {
+      await updateStaffPasswordHash("kitchen", hashPassword(newKitchen));
+      // Immediately force all kitchen devices to re-authenticate
+      await deleteSessionsByRole("kitchen");
+    }
 
-  return NextResponse.json({
-    ok: true,
-    updatedAdmin: Boolean(newAdmin),
-    updatedKitchen: Boolean(newKitchen),
-  });
+    return NextResponse.json({
+      ok: true,
+      updatedAdmin: Boolean(newAdmin),
+      updatedKitchen: Boolean(newKitchen),
+    });
+  } catch (error) {
+    console.error("Failed to update staff passwords:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
 }

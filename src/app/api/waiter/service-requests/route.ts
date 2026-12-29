@@ -15,13 +15,13 @@ export async function GET(request: Request) {
   if (request.headers.get("if-none-match") === etag) {
     return new NextResponse(null, {
       status: 304,
-      headers: { ETag: etag, "Cache-Control": "no-cache" },
+      headers: { ETag: etag, "Cache-Control": "private, no-cache" },
     });
   }
 
   const serviceRequests = await listServiceRequests();
   return NextResponse.json(
     { serviceRequests },
-    { headers: { ETag: etag, "Cache-Control": "no-cache" } }
+    { headers: { ETag: etag, "Cache-Control": "private, no-cache" } }
   );
 }

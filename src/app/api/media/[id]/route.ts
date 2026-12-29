@@ -12,7 +12,13 @@ export async function GET(
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
 
-  const asset = await getMediaAsset(id);
+  let asset;
+  try {
+    asset = await getMediaAsset(id);
+  } catch (error) {
+    console.error("Failed to load media asset:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
+  }
   if (!asset) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }

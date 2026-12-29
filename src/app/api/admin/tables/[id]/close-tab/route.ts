@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin-auth";
-import { closeTableTabAtomic, NoUnpaidOrdersError } from "@/lib/store";
+import {
+  closeTableTabAtomic,
+  getTableById,
+  NoUnpaidOrdersError,
+} from "@/lib/store";
 
 export async function POST(
   request: Request,
@@ -24,8 +28,25 @@ export async function POST(
     body = {};
   }
 
-  const paymentMethod = body.paymentMethod === "card" ? "card" : "cash";
+  const rawMethod =
+    body.paymentMethod === undefined
+      ? "cash"
+      : typeof body.paymentMethod === "string"
+        ? body.paymentMethod.trim().toLowerCase()
+        : "";
+  if (rawMethod !== "cash" && rawMethod !== "card") {
+    return NextResponse.json(
+      { error: "invalid_payment_method" },
+      { status: 400 }
+    );
+  }
+  const paymentMethod = rawMethod;
+
   try {
+    const table = await getTableById(id);
+    if (!table) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
     const result = await closeTableTabAtomic(id, paymentMethod, {
       actorName: session.staffName,
       actorRole: "admin",

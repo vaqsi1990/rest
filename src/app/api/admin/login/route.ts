@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   const staffName = rawName.length >= 2 ? rawName.slice(0, 80) : "Administrator";
   const password = typeof body.password === "string" ? body.password : "";
 
-  if (!password || !(await verifyAdminPassword(password))) {
+  if (!password || password.length > 128 || !(await verifyAdminPassword(password))) {
     return NextResponse.json({ error: "invalid_password" }, { status: 401 });
   }
 

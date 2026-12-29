@@ -39,7 +39,11 @@ export async function PATCH(
     patch.fullName = v;
   }
   if (body.password !== undefined && body.password !== "") {
-    if (typeof body.password !== "string" || body.password.length < 4 || body.password.length > 128) {
+    if (
+      typeof body.password !== "string" ||
+      body.password.length < 4 ||
+      body.password.length > 128
+    ) {
       return NextResponse.json(
         { error: "invalid_password", message: "Password must be at least 4 characters." },
         { status: 400 }
@@ -51,11 +55,16 @@ export async function PATCH(
     patch.isActive = Boolean(body.isActive);
   }
 
-  const waiter = await updateWaiterAccount(id, patch);
-  if (!waiter) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  try {
+    const waiter = await updateWaiterAccount(id, patch);
+    if (!waiter) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    return NextResponse.json({ waiter });
+  } catch (error) {
+    console.error("Failed to update waiter account:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
   }
-  return NextResponse.json({ waiter });
 }
 
 export async function DELETE(
@@ -71,9 +80,14 @@ export async function DELETE(
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
 
-  const deleted = await deleteWaiterAccount(id);
-  if (!deleted) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  try {
+    const deleted = await deleteWaiterAccount(id);
+    if (!deleted) {
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Failed to delete waiter account:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
   }
-  return NextResponse.json({ ok: true });
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   createWaiterSessionCookie,
+  verifyDummyPassword,
   verifyPasswordHash,
 } from "@/lib/admin-auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -30,9 +31,25 @@ export async function POST(request: Request) {
   if (!username || !password) {
     return NextResponse.json({ error: "missing_credentials" }, { status: 400 });
   }
+  if (password.length > 128) {
+    return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
+  }
+
+  const userRl = await checkRateLimit(
+    `waiter-login:user:${username.slice(0, 60)}`,
+    10,
+    15 * 60 * 1000
+  );
+  if (!userRl.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", retryAfterSeconds: userRl.retryAfterSeconds },
+      { status: 429 }
+    );
+  }
 
   const account = await getWaiterAccountByUsername(username);
   if (!account || !account.isActive) {
+    verifyDummyPassword(password);
     return NextResponse.json({ error: "invalid_credentials" }, { status: 401 });
   }
 

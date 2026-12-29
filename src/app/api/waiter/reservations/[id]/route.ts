@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getWaiterSession } from "@/lib/admin-auth";
 import {
+  InvalidReservationTransitionError,
   logWaiterActivity,
   updateReservationStatusByWaiter,
 } from "@/lib/store";
@@ -43,29 +44,34 @@ export async function PATCH(
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
 
-    await logWaiterActivity({
-      waiterId: session.waiterId,
-      waiterName: session.staffName,
-      actionType:
-        body.status === "seated"
-          ? "RESERVATION_SEATED"
-          : "RESERVATION_COMPLETED",
-      tableCode: updated.tableNumber,
-      reference: `RES-${updated.id}`,
-      details: `${updated.guestName} (${updated.guests} guests)`,
-    });
+    try {
+      await logWaiterActivity({
+        waiterId: session.waiterId,
+        waiterName: session.staffName,
+        actionType:
+          body.status === "seated"
+            ? "RESERVATION_SEATED"
+            : "RESERVATION_COMPLETED",
+        tableCode: updated.tableNumber,
+        reference: `RES-${updated.id}`,
+        details: `${updated.guestName} (${updated.guests} guests)`,
+      });
+    } catch (logError) {
+      console.error("Non-fatal error logging waiter reservation activity:", logError);
+    }
 
     return NextResponse.json({ reservation: updated });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error: "invalid_transition",
-        message:
-          error instanceof Error
-            ? error.message
-            : "Invalid reservation transition.",
-      },
-      { status: 409 }
-    );
+    if (error instanceof InvalidReservationTransitionError) {
+      return NextResponse.json(
+        {
+          error: "invalid_transition",
+          message: error.message,
+        },
+        { status: 409 }
+      );
+    }
+    console.error("Failed to update reservation status:", error);
+    return NextResponse.json({ error: "database_error" }, { status: 500 });
   }
 }

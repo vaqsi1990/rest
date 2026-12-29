@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, notInArray, sql } from "drizzle-orm";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getDb, getTxDb, isDatabaseConfigured } from "@/db";
 import { sampleMenuItems } from "@/db/sample-data";
@@ -268,6 +268,9 @@ export type TableOrderInput = {
   locale: string;
   serviceChargePercent?: number;
   items: TableOrderItemInput[];
+  createdByName?: string;
+  createdByRole?: string;
+  createdNote?: string;
 };
 
 export type ServiceRequestRecord = {
@@ -301,6 +304,7 @@ export type WaiterAccountWithHash = WaiterAccountRecord & {
 };
 
 export type WaiterActionType =
+  | "ORDER_CREATED"
   | "ORDER_SERVED"
   | "REQUEST_ACCEPTED"
   | "REQUEST_RESOLVED"
@@ -531,6 +535,34 @@ export class ServiceRequestConflictError extends Error {
   }
 }
 
+export class CancelledOrderPaymentError extends Error {
+  constructor(message = "Cancelled orders cannot be paid.") {
+    super(message);
+    this.name = "CancelledOrderPaymentError";
+  }
+}
+
+export class PaidOrderModificationError extends Error {
+  constructor(message = "Paid orders cannot be cancelled or deleted without refund handling.") {
+    super(message);
+    this.name = "PaidOrderModificationError";
+  }
+}
+
+export class InvalidReservationTransitionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidReservationTransitionError";
+  }
+}
+
+export class CapacityExceededError extends Error {
+  constructor(message = "Selected time slot does not have enough seats available.") {
+    super(message);
+    this.name = "CapacityExceededError";
+  }
+}
+
 type LocalSessionEntry = {
   tokenHash: string;
   role: StaffRole;
@@ -581,9 +613,7 @@ export function generateQrToken(): string {
 }
 
 export function generateOrderNumber(): string {
-  const num = (randomBytes(2).readUInt16BE(0) % 9000) + 1000;
-  const suffix = randomBytes(1).toString("hex").toUpperCase();
-  return `ORD-${num}${suffix}`;
+  return `ORD-${randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
 export function computeItemsTotal(
@@ -938,16 +968,30 @@ async function readLocalStore(): Promise<LocalStoreData> {
           }))
         : [],
     };
-  } catch {
-    const initial = createInitialLocalStore();
-    await writeLocalStore(initial);
-    return initial;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT") {
+      const initial = createInitialLocalStore();
+      await writeLocalStore(initial);
+      return initial;
+    }
+    throw err;
   }
 }
 
 async function writeLocalStore(data: LocalStoreData): Promise<void> {
   await mkdir(LOCAL_DATA_DIR, { recursive: true });
-  await writeFile(LOCAL_STORE_PATH, JSON.stringify(data, null, 2), "utf8");
+  const tmpPath = path.join(
+    LOCAL_DATA_DIR,
+    `local-store.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
+  );
+  try {
+    await writeFile(tmpPath, JSON.stringify(data, null, 2), "utf8");
+    await rename(tmpPath, LOCAL_STORE_PATH);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 function serializeMenuItem(row: MenuItem): MenuItemRecord {
@@ -1447,6 +1491,61 @@ export async function listReservations(limit = 200): Promise<ReservationRecord[]
     .slice(0, limit);
 }
 
+export async function listUpcomingReservations(
+  fromYmd: string,
+  limit = 150
+): Promise<ReservationRecord[]> {
+  const safeLimit = Math.max(1, Math.min(500, limit));
+  const db = getDb();
+  if (db) {
+    const resRows = await db
+      .select()
+      .from(reservations)
+      .where(
+        and(
+          gte(reservations.reservationDate, fromYmd),
+          notInArray(reservations.status, ["cancelled", "completed"])
+        )
+      )
+      .orderBy(asc(reservations.reservationDate), asc(reservations.id))
+      .limit(safeLimit);
+
+    if (resRows.length === 0) return [];
+    const ids = resRows.map((r) => r.id);
+    const itemRows = await db
+      .select()
+      .from(reservationItems)
+      .where(inArray(reservationItems.reservationId, ids))
+      .orderBy(asc(reservationItems.id));
+
+    const itemsByResId = new Map<number, ReservationItemRecord[]>();
+    for (const row of itemRows) {
+      const list = itemsByResId.get(row.reservationId) ?? [];
+      list.push(serializeReservationItem(row));
+      itemsByResId.set(row.reservationId, list);
+    }
+
+    return resRows.map((row) =>
+      serializeReservation(row, itemsByResId.get(row.id) ?? [])
+    );
+  }
+
+  const local = await readLocalStore();
+  return [...local.reservations]
+    .filter(
+      (r) =>
+        r.reservationDate >= fromYmd &&
+        r.status !== "cancelled" &&
+        r.status !== "completed"
+    )
+    .sort((a, b) =>
+      a.reservationDate !== b.reservationDate
+        ? a.reservationDate.localeCompare(b.reservationDate)
+        : a.id - b.id
+    )
+    .slice(0, safeLimit);
+}
+
 export async function countBookedGuestsNearSlot(
   reservationDate: string,
   windowHours = 2
@@ -1505,50 +1604,108 @@ export async function countBookedGuestsNearSlot(
 }
 
 export async function createReservation(
-  input: ReservationInput
+  input: ReservationInput,
+  capacityCheck?: { totalSeats: number; windowHours?: number }
 ): Promise<ReservationRecord> {
-  const db = getDb();
+  const txDb = getTxDb();
   const status = input.status ?? "pending";
   const tableNumber = input.tableNumber ?? null;
   const internalNotes = input.internalNotes ?? null;
   const itemInputs = input.items ?? [];
 
-  if (db) {
-    const [created] = await db
-      .insert(reservations)
-      .values({
-        guestName: input.guestName,
-        email: input.email,
-        phone: input.phone,
-        guests: input.guests,
-        reservationDate: input.reservationDate,
-        notes: input.notes,
-        locale: input.locale,
-        status,
-        tableNumber,
-        internalNotes,
-        updatedAt: new Date(),
-      })
-      .returning();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      if (capacityCheck && capacityCheck.totalSeats > 0) {
+        const targetMs = parseRestaurantLocalDateMs(input.reservationDate);
+        if (!Number.isNaN(targetMs)) {
+          const ymd = input.reservationDate.slice(0, 10);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${ymd}))`);
+          const windowMs = (capacityCheck.windowHours ?? 2) * 60 * 60 * 1000;
+          const rows = await tx
+            .select({
+              guests: reservations.guests,
+              reservationDate: reservations.reservationDate,
+            })
+            .from(reservations)
+            .where(
+              and(
+                notInArray(reservations.status, ["cancelled", "completed"]),
+                gte(
+                  reservations.reservationDate,
+                  new Date(targetMs - 86_400_000).toISOString().slice(0, 10)
+                ),
+                lte(
+                  reservations.reservationDate,
+                  new Date(targetMs + 2 * 86_400_000).toISOString().slice(0, 10)
+                )
+              )
+            );
+          let bookedNearby = 0;
+          for (const r of rows) {
+            const ms = parseRestaurantLocalDateMs(r.reservationDate);
+            if (!Number.isNaN(ms) && Math.abs(ms - targetMs) < windowMs) {
+              bookedNearby += r.guests;
+            }
+          }
+          if (bookedNearby + input.guests > capacityCheck.totalSeats) {
+            throw new CapacityExceededError();
+          }
+        }
+      }
 
-    let savedItems: ReservationItemRecord[] = [];
-    if (itemInputs.length > 0) {
-      const insertedItems = await db
-        .insert(reservationItems)
-        .values(
-          itemInputs.map((item) => ({
-            reservationId: created.id,
-            ...item,
-          }))
-        )
+      const [created] = await tx
+        .insert(reservations)
+        .values({
+          guestName: input.guestName,
+          email: input.email,
+          phone: input.phone,
+          guests: input.guests,
+          reservationDate: input.reservationDate,
+          notes: input.notes,
+          locale: input.locale,
+          status,
+          tableNumber,
+          internalNotes,
+          updatedAt: new Date(),
+        })
         .returning();
-      savedItems = insertedItems.map(serializeReservationItem);
-    }
-    return serializeReservation(created, savedItems);
+
+      let savedItems: ReservationItemRecord[] = [];
+      if (itemInputs.length > 0) {
+        const insertedItems = await tx
+          .insert(reservationItems)
+          .values(
+            itemInputs.map((item) => ({
+              reservationId: created.id,
+              ...item,
+            }))
+          )
+          .returning();
+        savedItems = insertedItems.map(serializeReservationItem);
+      }
+      return serializeReservation(created, savedItems);
+    });
   }
 
   return withLocalLock(async () => {
     const local = await readLocalStore();
+    if (capacityCheck && capacityCheck.totalSeats > 0) {
+      const targetMs = parseRestaurantLocalDateMs(input.reservationDate);
+      if (!Number.isNaN(targetMs)) {
+        const windowMs = (capacityCheck.windowHours ?? 2) * 60 * 60 * 1000;
+        let bookedNearby = 0;
+        for (const r of local.reservations) {
+          if (r.status === "cancelled" || r.status === "completed") continue;
+          const ms = parseRestaurantLocalDateMs(r.reservationDate);
+          if (!Number.isNaN(ms) && Math.abs(ms - targetMs) < windowMs) {
+            bookedNearby += r.guests;
+          }
+        }
+        if (bookedNearby + input.guests > capacityCheck.totalSeats) {
+          throw new CapacityExceededError();
+        }
+      }
+    }
     const ts = nowIso();
     const reservationId = local.nextReservationId++;
     const savedItems: ReservationItemRecord[] = itemInputs.map((item) => ({
@@ -1655,6 +1812,21 @@ export async function listTables(): Promise<TableRecord[]> {
   }
   const local = await readLocalStore();
   return [...local.tables].sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export async function getTableById(id: number): Promise<TableRecord | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select()
+      .from(restaurantTables)
+      .where(eq(restaurantTables.id, id))
+      .limit(1);
+    return rows[0] ? serializeTable(rows[0]) : null;
+  }
+  const local = await readLocalStore();
+  return local.tables.find((t) => t.id === id) ?? null;
 }
 
 export async function getTableByToken(
@@ -1817,6 +1989,13 @@ export async function deleteTable(id: number): Promise<boolean> {
     const prevLen = local.tables.length;
     local.tables = local.tables.filter((t) => t.id !== id);
     if (local.tables.length === prevLen) return false;
+    // Mirror Postgres ON DELETE SET NULL on orders and service requests
+    local.tableOrders = local.tableOrders.map((o) =>
+      o.tableId === id ? { ...o, tableId: null } : o
+    );
+    local.serviceRequests = local.serviceRequests.map((r) =>
+      r.tableId === id ? { ...r, tableId: null } : r
+    );
     await writeLocalStore(local);
     return true;
   });
@@ -1892,6 +2071,143 @@ export async function listTableOrders(options?: {
         : b.id - a.id
     )
     .slice(0, limit);
+}
+
+async function hydrateOrderRows(
+  orderRows: TableOrder[],
+  includeHistory: boolean
+): Promise<TableOrderRecord[]> {
+  const db = getDb();
+  if (!db || orderRows.length === 0) return [];
+  const ids = orderRows.map((r) => r.id);
+  const [itemRows, historyRows] = await Promise.all([
+    db
+      .select()
+      .from(tableOrderItems)
+      .where(inArray(tableOrderItems.orderId, ids))
+      .orderBy(asc(tableOrderItems.id)),
+    includeHistory
+      ? db
+          .select()
+          .from(tableOrderStatusHistory)
+          .where(inArray(tableOrderStatusHistory.orderId, ids))
+          .orderBy(
+            asc(tableOrderStatusHistory.createdAt),
+            asc(tableOrderStatusHistory.id)
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const itemsByOrderId = new Map<number, TableOrderItemRecord[]>();
+  for (const row of itemRows) {
+    const list = itemsByOrderId.get(row.orderId) ?? [];
+    list.push(serializeTableOrderItem(row));
+    itemsByOrderId.set(row.orderId, list);
+  }
+
+  const historyByOrderId = new Map<number, OrderStatusHistoryRecord[]>();
+  for (const row of historyRows) {
+    const list = historyByOrderId.get(row.orderId) ?? [];
+    list.push(serializeHistory(row));
+    historyByOrderId.set(row.orderId, list);
+  }
+
+  return orderRows.map((row) =>
+    serializeTableOrder(
+      row,
+      itemsByOrderId.get(row.id) ?? [],
+      historyByOrderId.get(row.id) ?? []
+    )
+  );
+}
+
+export async function listKitchenOrders(completedLimit = 50): Promise<TableOrderRecord[]> {
+  const db = getDb();
+  if (db) {
+    const [activeRows, recentDoneRows] = await Promise.all([
+      db
+        .select()
+        .from(tableOrders)
+        .where(notInArray(tableOrders.status, ["SERVED", "CANCELLED"]))
+        .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id)),
+      db
+        .select()
+        .from(tableOrders)
+        .where(inArray(tableOrders.status, ["SERVED", "CANCELLED"]))
+        .orderBy(desc(tableOrders.updatedAt), desc(tableOrders.id))
+        .limit(Math.max(1, Math.min(200, completedLimit))),
+    ]);
+    return hydrateOrderRows([...activeRows, ...recentDoneRows], false);
+  }
+
+  const local = await readLocalStore();
+  const active = local.tableOrders
+    .filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED")
+    .sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? b.createdAt.localeCompare(a.createdAt)
+        : b.id - a.id
+    );
+  const done = local.tableOrders
+    .filter((o) => o.status === "SERVED" || o.status === "CANCELLED")
+    .sort((a, b) =>
+      a.updatedAt !== b.updatedAt
+        ? b.updatedAt.localeCompare(a.updatedAt)
+        : b.id - a.id
+    )
+    .slice(0, Math.max(1, Math.min(200, completedLimit)));
+  return [...active, ...done];
+}
+
+export async function listActiveWaiterOrders(): Promise<TableOrderRecord[]> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select()
+      .from(tableOrders)
+      .where(
+        or(
+          notInArray(tableOrders.status, ["SERVED", "CANCELLED"]),
+          and(
+            eq(tableOrders.paymentStatus, "UNPAID"),
+            ne(tableOrders.status, "CANCELLED")
+          )
+        )
+      )
+      .orderBy(desc(tableOrders.createdAt), desc(tableOrders.id));
+    return hydrateOrderRows(rows, false);
+  }
+
+  const local = await readLocalStore();
+  return local.tableOrders
+    .filter(
+      (o) =>
+        (o.status !== "SERVED" && o.status !== "CANCELLED") ||
+        (o.paymentStatus === "UNPAID" && o.status !== "CANCELLED")
+    )
+    .sort((a, b) =>
+      a.createdAt !== b.createdAt
+        ? b.createdAt.localeCompare(a.createdAt)
+        : b.id - a.id
+    );
+}
+
+export async function verifyOrderBelongsToTable(
+  orderId: number,
+  tableId: number
+): Promise<boolean> {
+  if (!Number.isInteger(orderId) || orderId <= 0) return false;
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select({ id: tableOrders.id })
+      .from(tableOrders)
+      .where(and(eq(tableOrders.id, orderId), eq(tableOrders.tableId, tableId)))
+      .limit(1);
+    return rows.length > 0;
+  }
+  const local = await readLocalStore();
+  return local.tableOrders.some((o) => o.id === orderId && o.tableId === tableId);
 }
 
 export async function listActiveUnpaidOrdersForTable(
@@ -2009,72 +2325,91 @@ export async function createTableOrder(
   const txDb = getTxDb();
 
   if (txDb) {
-    const orderNumber = generateOrderNumber();
-    const record = await txDb.transaction(async (tx) => {
-      const [created] = await tx
-        .insert(tableOrders)
-        .values({
-          orderNumber,
-          orderType,
-          tableId: input.tableId,
-          tableCode: input.tableCode,
-          tableName: input.tableName,
-          guestName: input.guestName,
-          guestPhone: input.guestPhone ?? null,
-          notes: input.notes,
-          locale: input.locale,
-          status: "NEW",
-          version: 1,
-          subtotalGel: totals.subtotalGel,
-          serviceChargePercent: feePct,
-          serviceChargeGel: totals.serviceChargeGel,
-          totalGel: totals.totalGel,
-          paymentStatus: "UNPAID",
-          updatedAt: new Date(),
-        })
-        .returning();
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const orderNumber = generateOrderNumber();
+      try {
+        const record = await txDb.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(tableOrders)
+            .values({
+              orderNumber,
+              orderType,
+              tableId: input.tableId,
+              tableCode: input.tableCode,
+              tableName: input.tableName,
+              guestName: input.guestName,
+              guestPhone: input.guestPhone ?? null,
+              notes: input.notes,
+              locale: input.locale,
+              status: "NEW",
+              version: 1,
+              subtotalGel: totals.subtotalGel,
+              serviceChargePercent: feePct,
+              serviceChargeGel: totals.serviceChargeGel,
+              totalGel: totals.totalGel,
+              paymentStatus: "UNPAID",
+              updatedAt: new Date(),
+            })
+            .returning();
 
-      const insertedItems = await tx
-        .insert(tableOrderItems)
-        .values(
-          input.items.map((item) => ({
-            orderId: created.id,
-            ...item,
-          }))
-        )
-        .returning();
+          const insertedItems = await tx
+            .insert(tableOrderItems)
+            .values(
+              input.items.map((item) => ({
+                orderId: created.id,
+                ...item,
+              }))
+            )
+            .returning();
 
-      const [hist] = await tx
-        .insert(tableOrderStatusHistory)
-        .values({
-          orderId: created.id,
-          fromStatus: null,
-          toStatus: "NEW",
-          changedByName:
-            input.guestName ||
-            (orderType === "TAKEAWAY" ? "Takeaway Guest" : `Table ${input.tableCode}`),
-          changedByRole: "customer",
-          note:
-            orderType === "TAKEAWAY"
-              ? "Takeaway order placed online"
-              : "Order placed via table QR code",
-        })
-        .returning();
+          const [hist] = await tx
+            .insert(tableOrderStatusHistory)
+            .values({
+              orderId: created.id,
+              fromStatus: null,
+              toStatus: "NEW",
+              changedByName:
+                input.createdByName ||
+                input.guestName ||
+                (orderType === "TAKEAWAY" ? "Takeaway Guest" : `Table ${input.tableCode}`),
+              changedByRole: input.createdByRole || "customer",
+              note:
+                input.createdNote ||
+                (orderType === "TAKEAWAY"
+                  ? "Takeaway order placed online"
+                  : "Order placed via table QR code"),
+            })
+            .returning();
 
-      return serializeTableOrder(
-        created,
-        insertedItems.map(serializeTableOrderItem),
-        [serializeHistory(hist)]
-      );
-    });
-
-    return record;
+          return serializeTableOrder(
+            created,
+            insertedItems.map(serializeTableOrderItem),
+            [serializeHistory(hist)]
+          );
+        });
+        return record;
+      } catch (err) {
+        if (isPgUniqueViolation(err) && attempt < 2) {
+          lastError = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastError ?? new Error("Failed to generate unique order number.");
   }
 
   const record = await withLocalLock(async () => {
     const local = await readLocalStore();
     const ts = nowIso();
     const orderId = local.nextOrderId++;
+    let orderNumber = generateOrderNumber();
+    let tries = 0;
+    while (local.tableOrders.some((o) => o.orderNumber === orderNumber) && tries < 10) {
+      orderNumber = generateOrderNumber();
+      tries++;
+    }
     const savedItems: TableOrderItemRecord[] = input.items.map((item) => ({
       id: local.nextOrderItemId++,
       orderId,
@@ -2086,18 +2421,20 @@ export async function createTableOrder(
       fromStatus: null,
       toStatus: "NEW",
       changedByName:
+        input.createdByName ||
         input.guestName ||
         (orderType === "TAKEAWAY" ? "Takeaway Guest" : `Table ${input.tableCode}`),
-      changedByRole: "customer",
+      changedByRole: input.createdByRole || "customer",
       note:
-        orderType === "TAKEAWAY"
+        input.createdNote ||
+        (orderType === "TAKEAWAY"
           ? "Takeaway order placed online"
-          : "Order placed via table QR code",
+          : "Order placed via table QR code"),
       createdAt: ts,
     };
     const created: TableOrderRecord = {
       id: orderId,
-      orderNumber: generateOrderNumber(),
+      orderNumber,
       orderType,
       tableId: input.tableId,
       tableCode: input.tableCode,
@@ -2283,6 +2620,12 @@ export async function transitionTableOrderStatus(
         throw new OrderConflictError();
       }
 
+      if (input.toStatus === "CANCELLED" && current.paymentStatus === "PAID") {
+        throw new PaidOrderModificationError(
+          "Paid orders cannot be cancelled without refund handling."
+        );
+      }
+
       const check = canRolePerformTransition(
         input.actorRole,
         currentStatus,
@@ -2374,6 +2717,12 @@ export async function transitionTableOrderStatus(
       throw new OrderConflictError();
     }
 
+    if (input.toStatus === "CANCELLED" && current.paymentStatus === "PAID") {
+      throw new PaidOrderModificationError(
+        "Paid orders cannot be cancelled without refund handling."
+      );
+    }
+
     const check = canRolePerformTransition(
       input.actorRole,
       currentStatus,
@@ -2432,30 +2781,36 @@ export async function transitionTableOrderStatus(
 }
 
 export async function deleteTableOrder(id: number): Promise<boolean> {
-  const db = getDb();
-  if (db) {
-    const existing = await db
-      .select({
-        id: tableOrders.id,
-        status: tableOrders.status,
-        orderNumber: tableOrders.orderNumber,
-        tableCode: tableOrders.tableCode,
-      })
-      .from(tableOrders)
-      .where(eq(tableOrders.id, id))
-      .limit(1);
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: tableOrders.id,
+          status: tableOrders.status,
+          paymentStatus: tableOrders.paymentStatus,
+        })
+        .from(tableOrders)
+        .where(eq(tableOrders.id, id))
+        .for("update");
 
-    if (!existing[0]) return false;
-    if (normalizeOrderStatus(existing[0].status) === "SERVED") {
-      throw new CompletedOrderDeleteError();
-    }
+      if (!existing) return false;
+      if (normalizeOrderStatus(existing.status) === "SERVED") {
+        throw new CompletedOrderDeleteError();
+      }
+      if (existing.paymentStatus === "PAID") {
+        throw new PaidOrderModificationError(
+          "Paid orders cannot be deleted."
+        );
+      }
 
-    const deleted = await db
-      .delete(tableOrders)
-      .where(eq(tableOrders.id, id))
-      .returning({ id: tableOrders.id });
+      const deleted = await tx
+        .delete(tableOrders)
+        .where(eq(tableOrders.id, id))
+        .returning({ id: tableOrders.id });
 
-    return deleted.length > 0;
+      return deleted.length > 0;
+    });
   }
 
   const deletedMeta = await withLocalLock(async () => {
@@ -2464,6 +2819,9 @@ export async function deleteTableOrder(id: number): Promise<boolean> {
     if (!target) return null;
     if (normalizeOrderStatus(target.status) === "SERVED") {
       throw new CompletedOrderDeleteError();
+    }
+    if (target.paymentStatus === "PAID") {
+      throw new PaidOrderModificationError("Paid orders cannot be deleted.");
     }
     local.tableOrders = local.tableOrders.filter((o) => o.id !== id);
     await writeLocalStore(local);
@@ -2562,8 +2920,44 @@ export async function getWaiterBoardVersionTag(waiterId: number): Promise<string
   }
 
   const local = await readLocalStore();
-  const actCount = local.waiterActivity.filter((a) => a.waiterId === waiterId).length;
-  return `W/"waiter-${waiterId}-${local.tableOrders.length}-${local.serviceRequests.length}-${local.reservations.length}-${local.tables.length}-${actCount}"`;
+  let maxOrdUpd = "";
+  let sumOrdVer = 0;
+  for (const o of local.tableOrders) {
+    if (o.updatedAt > maxOrdUpd) maxOrdUpd = o.updatedAt;
+    sumOrdVer += o.version;
+  }
+  let maxReqCrt = "";
+  let maxReqAcc = "";
+  let maxReqRes = "";
+  for (const r of local.serviceRequests) {
+    if (r.createdAt > maxReqCrt) maxReqCrt = r.createdAt;
+    if (r.acceptedAt && r.acceptedAt > maxReqAcc) maxReqAcc = r.acceptedAt;
+    if (r.resolvedAt && r.resolvedAt > maxReqRes) maxReqRes = r.resolvedAt;
+  }
+  let maxResUpd = "";
+  for (const r of local.reservations) {
+    if (r.updatedAt > maxResUpd) maxResUpd = r.updatedAt;
+  }
+  let maxTblUpd = "";
+  for (const t of local.tables) {
+    if (t.updatedAt > maxTblUpd) maxTblUpd = t.updatedAt;
+  }
+  let actCount = 0;
+  let maxActCrt = "";
+  for (const a of local.waiterActivity) {
+    if (a.waiterId === waiterId) {
+      actCount++;
+      if (a.createdAt > maxActCrt) maxActCrt = a.createdAt;
+    }
+  }
+  const raw = [
+    `${local.tableOrders.length}:${maxOrdUpd}:${sumOrdVer}`,
+    `${local.serviceRequests.length}:${maxReqCrt}:${maxReqAcc}:${maxReqRes}`,
+    `${local.reservations.length}:${maxResUpd}`,
+    `${local.tables.length}:${maxTblUpd}`,
+    `${actCount}:${maxActCrt}`,
+  ].join("|");
+  return `W/"waiter-${waiterId}-${sanitizeEtagPart(raw)}"`;
 }
 
 export async function getTableTabVersionTag(tableId: number): Promise<string> {
@@ -2683,28 +3077,45 @@ export async function resolveServiceRequest(
     typeof resolvedByName === "string" && resolvedByName.trim().length > 0
       ? resolvedByName.trim().slice(0, 80)
       : null;
-  const db = getDb();
-  if (db) {
-    const [updated] = await db
-      .update(serviceRequests)
-      .set({
-        status: "RESOLVED",
-        resolvedAt: new Date(),
-        ...(cleanName ? { resolvedByName: cleanName } : {}),
-      })
-      .where(eq(serviceRequests.id, id))
-      .returning();
-    return updated ? serializeServiceRequest(updated) : null;
+  const txDb = getTxDb();
+  if (txDb) {
+    return txDb.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(serviceRequests)
+        .where(eq(serviceRequests.id, id))
+        .for("update");
+      if (!current) return null;
+      if (current.status === "RESOLVED") {
+        return serializeServiceRequest(current);
+      }
+      const [updated] = await tx
+        .update(serviceRequests)
+        .set({
+          status: "RESOLVED",
+          resolvedAt: new Date(),
+          resolvedByWaiterId: null,
+          ...(cleanName ? { resolvedByName: cleanName } : {}),
+        })
+        .where(eq(serviceRequests.id, id))
+        .returning();
+      return updated ? serializeServiceRequest(updated) : null;
+    });
   }
 
   return withLocalLock(async () => {
     const local = await readLocalStore();
     const idx = local.serviceRequests.findIndex((r) => r.id === id);
     if (idx === -1) return null;
+    const current = local.serviceRequests[idx];
+    if (current.status === "RESOLVED") {
+      return current;
+    }
     const updated: ServiceRequestRecord = {
-      ...local.serviceRequests[idx],
+      ...current,
       status: "RESOLVED",
       resolvedAt: nowIso(),
+      resolvedByWaiterId: null,
       ...(cleanName ? { resolvedByName: cleanName } : {}),
     };
     local.serviceRequests[idx] = updated;
@@ -2778,7 +3189,12 @@ export async function acceptServiceRequest(
 export async function resolveServiceRequestByWaiter(
   id: number,
   waiterId: number,
-  waiterName: string
+  waiterName: string,
+  options?: {
+    expectedTableId?: number;
+    expectedTableCode?: string;
+    expectedType?: ServiceRequestType;
+  }
 ): Promise<ServiceRequestRecord | null> {
   const txDb = getTxDb();
   if (txDb) {
@@ -2800,6 +3216,24 @@ export async function resolveServiceRequestByWaiter(
         throw new ServiceRequestConflictError(
           `Assigned to ${current.assignedWaiterName ?? "another waiter"}.`
         );
+      }
+      if (options?.expectedType && current.type !== options.expectedType) {
+        throw new ServiceRequestConflictError(
+          "Service request type does not match."
+        );
+      }
+      if (options?.expectedTableId !== undefined) {
+        const matchesTable =
+          current.tableId === options.expectedTableId ||
+          (current.tableId === null &&
+            Boolean(options.expectedTableCode) &&
+            current.tableCode.toUpperCase() ===
+              options.expectedTableCode!.toUpperCase());
+        if (!matchesTable) {
+          throw new ServiceRequestConflictError(
+            "Service request belongs to a different table."
+          );
+        }
       }
       const ts = new Date();
       const [updated] = await tx
@@ -2836,6 +3270,24 @@ export async function resolveServiceRequestByWaiter(
         `Assigned to ${current.assignedWaiterName ?? "another waiter"}.`
       );
     }
+    if (options?.expectedType && current.type !== options.expectedType) {
+      throw new ServiceRequestConflictError(
+        "Service request type does not match."
+      );
+    }
+    if (options?.expectedTableId !== undefined) {
+      const matchesTable =
+        current.tableId === options.expectedTableId ||
+        (current.tableId === null &&
+          Boolean(options.expectedTableCode) &&
+          current.tableCode.toUpperCase() ===
+            options.expectedTableCode!.toUpperCase());
+      if (!matchesTable) {
+        throw new ServiceRequestConflictError(
+          "Service request belongs to a different table."
+        );
+      }
+    }
     const ts = nowIso();
     const updated: ServiceRequestRecord = {
       ...current,
@@ -2868,7 +3320,7 @@ export async function markOrderPaidAtomic(
         .for("update");
       if (!current) return null;
       if (normalizeOrderStatus(current.status) === "CANCELLED") {
-        throw new AlreadyPaidError("Cancelled orders cannot be paid.");
+        throw new CancelledOrderPaymentError("Cancelled orders cannot be paid.");
       }
       if (current.paymentStatus === "PAID") {
         throw new AlreadyPaidError("This order has already been marked as PAID.");
@@ -2923,7 +3375,7 @@ export async function markOrderPaidAtomic(
     if (idx === -1) return null;
     const current = local.tableOrders[idx];
     if (normalizeOrderStatus(current.status) === "CANCELLED") {
-      throw new AlreadyPaidError("Cancelled orders cannot be paid.");
+      throw new CancelledOrderPaymentError("Cancelled orders cannot be paid.");
     }
     if (current.paymentStatus === "PAID") {
       throw new AlreadyPaidError("This order has already been marked as PAID.");
@@ -2964,12 +3416,29 @@ export async function closeTableTabAtomic(
   const txDb = getTxDb();
   if (txDb) {
     return txDb.transaction(async (tx) => {
+      const [tableRow] = await tx
+        .select({ id: restaurantTables.id, code: restaurantTables.code })
+        .from(restaurantTables)
+        .where(eq(restaurantTables.id, tableId))
+        .limit(1);
+      const tableCodeUpper = tableRow?.code.toUpperCase() ?? null;
+
+      const matchOrder = tableCodeUpper
+        ? or(
+            eq(tableOrders.tableId, tableId),
+            and(
+              sql`${tableOrders.tableId} IS NULL`,
+              sql`UPPER(${tableOrders.tableCode}) = ${tableCodeUpper}`
+            )
+          )
+        : eq(tableOrders.tableId, tableId);
+
       const unpaid = await tx
         .select()
         .from(tableOrders)
         .where(
           and(
-            eq(tableOrders.tableId, tableId),
+            matchOrder,
             eq(tableOrders.orderType, "DINE_IN"),
             eq(tableOrders.paymentStatus, "UNPAID"),
             ne(tableOrders.status, "CANCELLED")
@@ -3010,6 +3479,16 @@ export async function closeTableTabAtomic(
       );
 
       // Automatically resolve open bill requests for this table
+      const matchReq = tableCodeUpper
+        ? or(
+            eq(serviceRequests.tableId, tableId),
+            and(
+              sql`${serviceRequests.tableId} IS NULL`,
+              sql`UPPER(${serviceRequests.tableCode}) = ${tableCodeUpper}`
+            )
+          )
+        : eq(serviceRequests.tableId, tableId);
+
       await tx
         .update(serviceRequests)
         .set({
@@ -3020,7 +3499,7 @@ export async function closeTableTabAtomic(
         })
         .where(
           and(
-            eq(serviceRequests.tableId, tableId),
+            matchReq,
             inArray(serviceRequests.type, [
               "REQUEST_BILL_CASH",
               "REQUEST_BILL_CARD",
@@ -3039,23 +3518,33 @@ export async function closeTableTabAtomic(
 
   return withLocalLock(async () => {
     const local = await readLocalStore();
-    const unpaid = local.tableOrders.filter(
-      (o) =>
-        o.tableId === tableId &&
-        o.orderType === "DINE_IN" &&
-        o.paymentStatus === "UNPAID" &&
-        o.status !== "CANCELLED"
-    );
+    const tableRow = local.tables.find((t) => t.id === tableId) ?? null;
+    const tableCodeUpper = tableRow?.code.toUpperCase() ?? null;
+    const matchesOrder = (o: TableOrderRecord) =>
+      (o.tableId === tableId ||
+        (o.tableId === null &&
+          tableCodeUpper !== null &&
+          o.tableCode.toUpperCase() === tableCodeUpper)) &&
+      o.orderType === "DINE_IN" &&
+      o.paymentStatus === "UNPAID" &&
+      o.status !== "CANCELLED";
+
+    const unpaid = local.tableOrders.filter(matchesOrder);
     if (unpaid.length === 0) throw new NoUnpaidOrdersError();
     const ts = nowIso();
     const total = unpaid.reduce((acc, o) => acc + Number(o.totalGel), 0);
     local.tableOrders = local.tableOrders.map((o) => {
-      if (
-        o.tableId === tableId &&
-        o.orderType === "DINE_IN" &&
-        o.paymentStatus === "UNPAID" &&
-        o.status !== "CANCELLED"
-      ) {
+      if (matchesOrder(o)) {
+        const hist: OrderStatusHistoryRecord = {
+          id: local.nextHistoryId++,
+          orderId: o.id,
+          fromStatus: o.status,
+          toStatus: o.status,
+          changedByName: actor.actorName,
+          changedByRole: actor.actorRole,
+          note: `Table tab closed (${paymentMethod.toUpperCase()}) · ${o.totalGel} ₾`,
+          createdAt: ts,
+        };
         return {
           ...o,
           paymentStatus: "PAID",
@@ -3064,14 +3553,20 @@ export async function closeTableTabAtomic(
           paidByWaiterId: actor.waiterId ?? null,
           paidByName: actor.actorName,
           version: o.version + 1,
+          history: [...o.history, hist],
           updatedAt: ts,
         };
       }
       return o;
     });
     local.serviceRequests = local.serviceRequests.map((r) => {
+      const matchesReq =
+        r.tableId === tableId ||
+        (r.tableId === null &&
+          tableCodeUpper !== null &&
+          r.tableCode.toUpperCase() === tableCodeUpper);
       if (
-        r.tableId === tableId &&
+        matchesReq &&
         (r.type === "REQUEST_BILL_CASH" || r.type === "REQUEST_BILL_CARD") &&
         r.status !== "RESOLVED"
       ) {
@@ -3141,7 +3636,9 @@ export async function updateReservationStatusByWaiter(
         (toStatus === "seated" && (from === "pending" || from === "confirmed")) ||
         (toStatus === "completed" && (from === "confirmed" || from === "seated"));
       if (!allowed) {
-        throw new Error(`Cannot change reservation from ${from} to ${toStatus}.`);
+        throw new InvalidReservationTransitionError(
+          `Cannot change reservation from ${from} to ${toStatus}.`
+        );
       }
       const [updated] = await tx
         .update(reservations)
@@ -3166,7 +3663,9 @@ export async function updateReservationStatusByWaiter(
       (toStatus === "seated" && (from === "pending" || from === "confirmed")) ||
       (toStatus === "completed" && (from === "confirmed" || from === "seated"));
     if (!allowed) {
-      throw new Error(`Cannot change reservation from ${from} to ${toStatus}.`);
+      throw new InvalidReservationTransitionError(
+        `Cannot change reservation from ${from} to ${toStatus}.`
+      );
     }
     const updated: ReservationRecord = {
       ...local.reservations[idx],
@@ -3305,6 +3804,11 @@ export async function updateWaiterAccount(
     if (!updated) return null;
     if (input.isActive === false || input.passwordHash !== undefined) {
       await deleteSessionsByWaiterId(id);
+    } else if (input.fullName !== undefined) {
+      await db
+        .update(adminSessions)
+        .set({ staffName: input.fullName.trim().slice(0, 80) })
+        .where(eq(adminSessions.waiterId, id));
     }
     return serializeWaiterAccount(updated);
   }
@@ -3313,14 +3817,21 @@ export async function updateWaiterAccount(
     const local = await readLocalStore();
     const idx = local.waiterAccounts.findIndex((w) => w.id === id);
     if (idx === -1) return null;
+    const cleanName =
+      input.fullName !== undefined ? input.fullName.trim().slice(0, 80) : undefined;
     const next: WaiterAccountWithHash = {
       ...local.waiterAccounts[idx],
-      ...(input.fullName !== undefined ? { fullName: input.fullName.trim().slice(0, 80) } : {}),
+      ...(cleanName !== undefined ? { fullName: cleanName } : {}),
       ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       updatedAt: nowIso(),
     };
     local.waiterAccounts[idx] = next;
+    if (cleanName !== undefined && input.isActive !== false && input.passwordHash === undefined) {
+      local.adminSessions = local.adminSessions.map((s) =>
+        s.waiterId === id ? { ...s, staffName: cleanName } : s
+      );
+    }
     await writeLocalStore(local);
     const { passwordHash: _ignored, ...pub } = next;
     void _ignored;
@@ -3716,10 +4227,15 @@ export async function getValidAdminSession(
 
     if (!rows[0]) return null;
     const rawRole = rows[0].role;
-    const role: StaffRole =
-      rawRole === "kitchen" || rawRole === "waiter" || rawRole === "server"
-        ? rawRole
-        : "admin";
+    if (
+      rawRole !== "admin" &&
+      rawRole !== "kitchen" &&
+      rawRole !== "waiter" &&
+      rawRole !== "server"
+    ) {
+      return null;
+    }
+    const role: StaffRole = rawRole;
     return {
       role,
       staffName: rows[0].staffName || role.toUpperCase(),
@@ -3734,9 +4250,17 @@ export async function getValidAdminSession(
       s.tokenHash === tokenHash && new Date(s.expiresAt).getTime() > nowMs
   );
   if (!match) return null;
+  if (
+    match.role !== "admin" &&
+    match.role !== "kitchen" &&
+    match.role !== "waiter" &&
+    match.role !== "server"
+  ) {
+    return null;
+  }
   return {
-    role: match.role ?? "admin",
-    staffName: match.staffName ?? "Administrator",
+    role: match.role,
+    staffName: match.staffName ?? match.role.toUpperCase(),
     waiterId: match.waiterId ?? null,
   };
 }
@@ -3889,17 +4413,16 @@ export async function consumeRateLimitDb(
         WHEN rate_limit_buckets.reset_at <= now() THEN now() + (${windowSec} * interval '1 second')
         ELSE rate_limit_buckets.reset_at
       END
-    RETURNING "count", "reset_at"
+    RETURNING "count", GREATEST(1, CEIL(EXTRACT(EPOCH FROM ("reset_at" - now()))))::int AS retry_after_seconds
   `);
 
   const row = (result.rows?.[0] ?? null) as
-    | { count?: number | string; reset_at?: string | Date }
+    | { count?: number | string; retry_after_seconds?: number | string }
     | null;
   if (!row) return null;
 
   const count = Number(row.count ?? 1);
-  const resetMs = row.reset_at ? new Date(row.reset_at).getTime() : Date.now() + windowMs;
-  const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - Date.now()) / 1000));
+  const retryAfterSeconds = Math.max(1, Number(row.retry_after_seconds ?? 1));
   const allowed = count <= limit;
 
   if (Math.random() < 0.02) {
@@ -3926,17 +4449,17 @@ export async function isRateLimitBlockedDb(
 
   const safeKey = key.slice(0, 160);
   const result = await db.execute(sql`
-    SELECT "count", "reset_at"
+    SELECT "count", ("reset_at" > now()) AS is_active
     FROM rate_limit_buckets
     WHERE "key" = ${safeKey}
     LIMIT 1
   `);
   const row = (result.rows?.[0] ?? null) as
-    | { count?: number | string; reset_at?: string | Date }
+    | { count?: number | string; is_active?: boolean | string }
     | null;
   if (!row) return false;
-  const resetMs = row.reset_at ? new Date(row.reset_at).getTime() : 0;
-  return resetMs > Date.now() && Number(row.count ?? 0) >= limit;
+  const isActive = row.is_active === true || row.is_active === "t";
+  return isActive && Number(row.count ?? 0) >= limit;
 }
 
 export async function hasValidAdminSession(

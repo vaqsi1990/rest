@@ -100,15 +100,17 @@ export function normalizeCategory(category: string): MenuGroupKey {
 
 export function isNextImageOptimizable(src: string): boolean {
   if (!src) return false;
-  if (src.startsWith("/")) return true;
+  if (src.startsWith("/")) {
+    return !src.startsWith("//") && !src.includes("?");
+  }
   try {
     const parsed = new URL(src);
     if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
+    if (host === "lh3.googleusercontent.com") return true;
     return (
-      host === "utfs.io" ||
-      host === "lh3.googleusercontent.com" ||
-      host.endsWith(".ufs.sh")
+      (host === "utfs.io" || host.endsWith(".ufs.sh")) &&
+      parsed.pathname.startsWith("/f/")
     );
   } catch {
     return false;
@@ -537,10 +539,11 @@ export function computeServiceCharge(
   const safeSub = Number.isFinite(subtotal) && subtotal > 0 ? subtotal : 0;
   const safePct =
     Number.isFinite(percent) && percent > 0 ? Math.min(30, percent) : 0;
-  const fee = Math.round(safeSub * safePct) / 100;
+  const subCents = Math.round(safeSub * 100);
+  const feeCents = Math.round((subCents * safePct) / 100);
   return {
-    subtotalGel: safeSub.toFixed(2),
-    serviceChargeGel: fee.toFixed(2),
-    totalGel: (safeSub + fee).toFixed(2),
+    subtotalGel: (subCents / 100).toFixed(2),
+    serviceChargeGel: (feeCents / 100).toFixed(2),
+    totalGel: ((subCents + feeCents) / 100).toFixed(2),
   };
 }

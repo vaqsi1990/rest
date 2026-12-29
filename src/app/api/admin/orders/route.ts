@@ -16,7 +16,7 @@ export async function GET(request: Request) {
       status: 304,
       headers: {
         ETag: etag,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-cache",
       },
     });
   }
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     {
       headers: {
         ETag: etag,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-cache",
       },
     }
   );

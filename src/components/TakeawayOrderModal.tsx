@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AppLocale } from "@/i18n/routing";
 import {
   cartLineKey,
@@ -43,6 +43,7 @@ type Line = {
 export function TakeawayButtonAndModal() {
   const [open, setOpen] = useState(false);
   const tMenu = useTranslations("Menu");
+  const handleClose = useCallback(() => setOpen(false), [setOpen]);
 
   return (
     <>
@@ -53,7 +54,7 @@ export function TakeawayButtonAndModal() {
       >
         {tMenu("takeawayCta")}
       </button>
-      {open && <TakeawayModal onClose={() => setOpen(false)} />}
+      {open && <TakeawayModal onClose={handleClose} />}
     </>
   );
 }
@@ -67,6 +68,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
 
   const [items, setItems] = useState<TakeawayMenuItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [menuError, setMenuError] = useState(false);
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [notes, setNotes] = useState("");
@@ -76,31 +78,65 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [placedOrderNumber, setPlacedOrderNumber] = useState<string | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
       }
     }
     document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     fetch("/api/menu")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { items?: TakeawayMenuItem[] } | null) => {
-        if (!cancelled && d?.items) setItems(d.items);
+      .then((r) => {
+        if (!r.ok) throw new Error("menu_load_failed");
+        return r.json();
+      })
+      .then((d: { items?: TakeawayMenuItem[] }) => {
+        if (!cancelled && Array.isArray(d?.items)) {
+          setItems(d.items);
+          setMenuError(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMenuError(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
-      document.body.style.overflow = prev;
-      document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose]);
+  }, []);
+
+  async function retryLoadMenu() {
+    setLoading(true);
+    setMenuError(false);
+    try {
+      const r = await fetch("/api/menu");
+      if (!r.ok) throw new Error("menu_load_failed");
+      const d = (await r.json()) as { items?: TakeawayMenuItem[] };
+      if (Array.isArray(d?.items)) setItems(d.items);
+    } catch {
+      setMenuError(true);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
@@ -120,6 +156,37 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
     }
     return sum.toFixed(2);
   }, [lines, byId]);
+
+  const detailedLines = useMemo(() => {
+    return Object.entries(lines)
+      .filter(([, l]) => l.quantity > 0)
+      .map(([key, l]) => {
+        const item = byId.get(l.menuItemId);
+        if (!item) return null;
+        const variant = l.variantKey
+          ? item.variants.find((v) => v.key === l.variantKey) ?? null
+          : null;
+        const mods = l.modifierKeys
+          .map((k) => item.modifiers.find((m) => m.key === k))
+          .filter((m): m is MenuItemModifier => Boolean(m));
+        const unitPrice =
+          (variant ? Number(variant.priceGel) : Number(item.priceGel)) +
+          mods.reduce((a, m) => a + Number(m.priceDeltaGel), 0);
+        return { key, line: l, item, variant, mods, lineTotal: unitPrice * l.quantity };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [lines, byId]);
+
+  const qtyByItemId = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const entry of detailedLines) {
+      map.set(
+        entry.item.id,
+        (map.get(entry.item.id) ?? 0) + entry.line.quantity
+      );
+    }
+    return map;
+  }, [detailedLines]);
 
   function setLineQty(
     item: TakeawayMenuItem,
@@ -250,6 +317,17 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                 <p className="py-10 text-center text-sm text-ivory-dim">
                   {tRes("preorderLoading")}
                 </p>
+              ) : menuError ? (
+                <div className="py-10 text-center">
+                  <p className="text-sm text-red-200">{t("errorGeneric")}</p>
+                  <button
+                    type="button"
+                    onClick={() => void retryLoadMenu()}
+                    className="btn-lux mt-3 cursor-pointer px-4! py-1.5! text-xs!"
+                  >
+                    ↻
+                  </button>
+                </div>
               ) : (
                 items.map((item) => {
                   const activeVar =
@@ -274,6 +352,11 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                         <div>
                           <p className="font-serif text-lg text-ivory">
                             {pickLocalizedText(locale, item.nameKa, item.nameRu, item.nameEn)}
+                            {(qtyByItemId.get(item.id) ?? 0) > 0 && (
+                              <span className="ml-2 inline-block rounded-full border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 align-middle font-sans text-[10px] font-medium text-emerald-200">
+                                {qtyByItemId.get(item.id)}
+                              </span>
+                            )}
                           </p>
                           <p className="text-xs text-champagne-light">
                             {formatPrice(unitPrice)} {tMenu("currency")}
@@ -413,6 +496,71 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
                 })
               )}
             </div>
+
+            {detailedLines.length > 0 && (
+              <div className="rounded-[6px] border border-champagne/20 bg-noir px-4 py-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-champagne">
+                    {tOrder("itemsCount", {
+                      count: detailedLines.reduce((s, d) => s + d.line.quantity, 0),
+                    })}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setLines({})}
+                    className="cursor-pointer text-[11px] text-ivory-dim underline hover:text-ivory"
+                  >
+                    {tOrder("clearCart")}
+                  </button>
+                </div>
+                <ul className="space-y-1.5 text-xs text-ivory/85">
+                  {detailedLines.map((entry) => (
+                    <li
+                      key={entry.key}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span className="min-w-0 truncate">
+                        {formatQuantityLabel(
+                          entry.line.quantity,
+                          entry.item.pricingUnit,
+                          tMenu("piecesShort")
+                        )}{" "}
+                        {pickLocalizedText(
+                          locale,
+                          entry.item.nameKa,
+                          entry.item.nameRu,
+                          entry.item.nameEn
+                        )}
+                        {entry.variant ? ` (${pickVariantLabel(locale, entry.variant)})` : ""}
+                        {entry.mods.length > 0
+                          ? ` + ${entry.mods.map((m) => pickVariantLabel(locale, m)).join(", ")}`
+                          : ""}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-champagne-light">
+                          {entry.lineTotal.toFixed(2)} {tMenu("currency")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLineQty(
+                              entry.item,
+                              entry.line.variantKey,
+                              entry.line.modifierKeys,
+                              0
+                            )
+                          }
+                          aria-label="Remove item"
+                          className="cursor-pointer px-1 text-ivory-dim hover:text-red-300"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>

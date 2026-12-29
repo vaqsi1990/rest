@@ -1,10 +1,6 @@
 import { NextResponse } from "next/server";
+import { verifyTablePin } from "@/lib/admin-auth";
 import { loadTableByToken } from "@/lib/menu";
-import {
-  checkRateLimit,
-  getClientIp,
-  isRateLimitBlocked,
-} from "@/lib/rate-limit";
 import { getTableOrderByNumberAndToken } from "@/lib/store";
 
 export async function GET(
@@ -24,25 +20,21 @@ export async function GET(
     if (!table || !table.isActive) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
-    if (table.tablePin) {
-      const providedPin = request.headers.get("x-table-pin")?.trim() ?? "";
-      if (!providedPin) {
-        return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
-      }
-      const pinKey = `table-pin:${getClientIp(request)}:${table.id}`;
-      if (await isRateLimitBlocked(pinKey, 10, 15 * 60 * 1000)) {
-        return NextResponse.json({ error: "rate_limited" }, { status: 429 });
-      }
-      if (providedPin !== table.tablePin) {
-        const rl = await checkRateLimit(pinKey, 10, 15 * 60 * 1000);
-        if (!rl.allowed) {
-          return NextResponse.json(
-            { error: "rate_limited", retryAfterSeconds: rl.retryAfterSeconds },
-            { status: 429 }
-          );
-        }
-        return NextResponse.json({ error: "invalid_pin" }, { status: 403 });
-      }
+    const pinCheck = await verifyTablePin(
+      request,
+      table,
+      request.headers.get("x-table-pin") ?? ""
+    );
+    if (!pinCheck.ok) {
+      return NextResponse.json(
+        {
+          error: pinCheck.error,
+          ...(pinCheck.retryAfterSeconds
+            ? { retryAfterSeconds: pinCheck.retryAfterSeconds }
+            : {}),
+        },
+        { status: pinCheck.status }
+      );
     }
 
     const order = await getTableOrderByNumberAndToken(orderNumber, qrToken);
@@ -51,7 +43,7 @@ export async function GET(
     }
     return NextResponse.json(
       { order },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
     console.error("Failed to fetch table order status:", error);

@@ -209,6 +209,8 @@ export function staffActionTypeLabel(
 ): string {
   if (locale !== "ka") {
     switch (actionType) {
+      case "ORDER_CREATED":
+        return "Order Placed";
       case "ORDER_SERVED":
         return "Order Served";
       case "REQUEST_ACCEPTED":
@@ -230,6 +232,8 @@ export function staffActionTypeLabel(
     }
   }
   switch (actionType) {
+    case "ORDER_CREATED":
+      return "შეკვეთა გაფორმდა";
     case "ORDER_SERVED":
       return "შეკვეთა მიტანილია";
     case "REQUEST_ACCEPTED":
