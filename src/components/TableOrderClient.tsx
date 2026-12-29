@@ -898,11 +898,11 @@ export function TableOrderClient({
     <div className="min-h-screen bg-noir pb-28 text-ivory">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-champagne/15 bg-noir/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3.5">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5">
           <div className="min-w-0">
             <Link
               href="/"
-              className="block truncate font-serif text-base font-light uppercase tracking-[0.22em] text-ivory sm:text-lg"
+              className="block truncate font-serif text-sm font-light uppercase tracking-[0.12em] text-ivory sm:text-lg sm:tracking-[0.22em]"
             >
               {restaurantName}
             </Link>
@@ -1234,10 +1234,10 @@ export function TableOrderClient({
 
         {/* Intro */}
         <div className="text-center">
-          <p className="script-eyebrow text-2xl sm:text-3xl">
+          <p className="script-eyebrow text-xl sm:text-3xl">
             {t("tableLabel", { code: table.code })}
           </p>
-          <h1 className="mt-1 font-serif text-3xl font-light text-ivory sm:text-4xl">
+          <h1 className="mt-1 break-words font-serif text-2xl font-light text-ivory sm:text-4xl">
             {tMenu("pageTitle")}
           </h1>
           <p className="mx-auto mt-2 max-w-md text-sm font-light text-ivory/75">
@@ -1246,22 +1246,22 @@ export function TableOrderClient({
         </div>
 
         {/* Filters */}
-        <div className="mt-7 space-y-3">
+        <div className="mt-6 space-y-3 sm:mt-7">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("searchPlaceholder")}
-            className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-3 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne"
+            className="w-full rounded-[6px] border border-champagne/25 bg-noir-2 px-4 py-2.5 text-sm text-ivory outline-none placeholder:text-ivory/35 focus:border-champagne sm:py-3"
           />
 
-          <div className="flex flex-wrap justify-center gap-2">
+          <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:justify-center sm:overflow-visible sm:pb-0">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`cursor-pointer rounded-[6px] border px-3.5 py-2 text-xs uppercase tracking-[0.14em] transition-colors ${
+                className={`shrink-0 cursor-pointer rounded-[6px] border px-3 py-1.5 text-[11px] uppercase tracking-[0.08em] transition-colors sm:px-3.5 sm:py-2 sm:text-xs sm:tracking-[0.14em] ${
                   category === cat
                     ? "border-champagne bg-champagne text-noir"
                     : "border-champagne/20 text-ivory/70 hover:border-champagne/55"

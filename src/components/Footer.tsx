@@ -42,19 +42,19 @@ export async function Footer({
   );
 
   return (
-    <footer className="border-t border-champagne/15 bg-noir pt-24 pb-10">
+    <footer className="border-t border-champagne/15 bg-noir pt-16 pb-8 sm:pt-24 sm:pb-10">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="text-center">
-          <p className="font-serif text-2xl font-light uppercase tracking-[0.3em] text-ivory">
+          <p className="break-words font-serif text-xl font-light uppercase tracking-[0.16em] text-ivory sm:text-2xl sm:tracking-[0.3em]">
             {settings.restaurantName}
           </p>
           <Ornament className="mt-5" />
-          <p className="mx-auto mt-6 max-w-md text-[15px] font-light leading-relaxed text-ivory/80">
+          <p className="mx-auto mt-5 max-w-md text-[14px] font-light leading-relaxed text-ivory/80 sm:mt-6 sm:text-[15px]">
             {tFooter("description")}
           </p>
         </div>
 
-        <div className="mt-16 grid gap-12 text-center sm:grid-cols-3">
+        <div className="mt-12 grid gap-9 text-center sm:mt-16 sm:grid-cols-3 sm:gap-12">
           <div>
             <h3 className="eyebrow">{tFooter("navigationTitle")}</h3>
             <ul className="mt-5 space-y-2.5 text-[15px] font-light text-ivory/80">

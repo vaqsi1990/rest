@@ -13,9 +13,9 @@ export function FlankedTitle({
   const Tag = as;
 
   return (
-    <div className="flex items-center justify-center gap-5 sm:gap-8">
+    <div className="flex max-w-full items-center justify-center gap-4 sm:gap-8">
       <Flourish className="hidden shrink-0 sm:block" />
-      <Tag className={`font-sans font-light uppercase text-champagne-light ${className}`}>
+      <Tag className={`max-w-full break-words font-sans font-light uppercase text-champagne-light [text-wrap:balance] ${className}`}>
         {children}
       </Tag>
       <Flourish className="hidden shrink-0 sm:block" />

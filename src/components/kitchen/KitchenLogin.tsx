@@ -89,14 +89,14 @@ export function KitchenLogin() {
     <div className="relative flex min-h-screen items-center justify-center bg-noir px-4 py-12">
       <div className="luxury-grain pointer-events-none absolute inset-0" aria-hidden="true" />
 
-      <div className="relative z-10 w-full max-w-md rounded-[6px] border border-champagne/25 bg-noir-2 p-8 shadow-2xl sm:p-10">
+      <div className="relative z-10 w-full max-w-md rounded-[6px] border border-champagne/25 bg-noir-2 p-6 shadow-2xl sm:p-10">
         <div className="mb-4 flex justify-end">
           <StaffLangToggle />
         </div>
 
         <div className="text-center">
           <p className="eyebrow">{tx(locale, "Back of House", "სამზარეულო")}</p>
-          <h1 className="mt-3 font-serif text-3xl font-light uppercase tracking-[0.2em] text-ivory sm:text-4xl">
+          <h1 className="mt-3 break-words font-serif text-2xl font-light uppercase tracking-[0.08em] text-ivory sm:text-4xl sm:tracking-[0.2em]">
             {tx(locale, "Kitchen Display", "სამზარეულოს ეკრანი")}
           </h1>
           <Ornament className="mt-5" />

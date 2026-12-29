@@ -384,7 +384,7 @@ export function ReservationModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-noir/85 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-noir/85 p-3 backdrop-blur-md sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -395,13 +395,13 @@ export function ReservationModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="reservation-modal-title"
-        className="animate-modal-in relative max-h-[90svh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-7 shadow-[0_32px_90px_rgba(0,0,0,0.75)] sm:p-10"
+        className="animate-modal-in relative max-h-[90svh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-5 shadow-[0_32px_90px_rgba(0,0,0,0.75)] sm:p-10"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label={t("closeLabel")}
-          className="absolute top-5 right-5 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/25 text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light"
+          className="absolute top-4 right-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[6px] border border-champagne/25 text-ivory/80 transition-colors hover:border-champagne hover:text-champagne-light sm:top-5 sm:right-5 sm:h-10 sm:w-10"
         >
           <svg
             className="h-4 w-4"
@@ -417,14 +417,14 @@ export function ReservationModal({
         </button>
 
         <div className="pr-10 text-center sm:pr-0">
-          <p className="script-eyebrow text-2xl sm:text-3xl">{t("eyebrow")}</p>
+          <p className="script-eyebrow text-xl sm:text-3xl">{t("eyebrow")}</p>
           <h2
             id="reservation-modal-title"
-            className="mt-2 font-serif text-3xl font-light text-ivory sm:text-4xl"
+            className="mt-2 break-words font-serif text-2xl font-light text-ivory sm:text-4xl"
           >
             {t("title")}
           </h2>
-          <p className="mx-auto mt-3 max-w-md text-[15px] font-light leading-relaxed text-ivory/80">
+          <p className="mx-auto mt-2.5 max-w-md text-sm font-light leading-relaxed text-ivory/80 sm:mt-3 sm:text-[15px]">
             {t("subtitle")}
           </p>
         </div>

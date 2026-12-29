@@ -36,6 +36,13 @@ body {
   font-weight: 300;
 }
 
+h1,
+h2,
+h3 {
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
 /* Subtle luxury scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
@@ -58,14 +65,15 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.75rem;
+  gap: 0.625rem;
   border: 1px solid var(--color-champagne);
   border-radius: 6px;
-  padding: 0.95rem 2.25rem;
+  padding: 0.78rem 1.35rem;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.14em;
+  text-align: center;
   text-transform: uppercase;
   color: var(--color-ivory);
   background-color: color-mix(in oklab, var(--color-noir) 40%, transparent);
@@ -85,14 +93,15 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.75rem;
+  gap: 0.625rem;
   border: 1px solid var(--color-champagne);
   border-radius: 6px;
-  padding: 0.95rem 2.25rem;
+  padding: 0.78rem 1.35rem;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.14em;
+  text-align: center;
   text-transform: uppercase;
   color: var(--color-ivory);
   background-color: color-mix(in oklab, var(--color-champagne) 18%, var(--color-noir));
@@ -110,9 +119,9 @@ body {
 
 @utility eyebrow {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 400;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--color-champagne);
 }
@@ -125,12 +134,46 @@ body {
 
 @utility script-eyebrow {
   font-family: var(--font-script);
-  font-size: 1.75rem;
+  font-size: 1.35rem;
   line-height: 1.25;
   font-weight: 400;
   letter-spacing: 0.01em;
   text-transform: none;
   color: var(--color-champagne-light);
+}
+
+@media (min-width: 640px) {
+  .btn-lux,
+  .btn-lux-solid {
+    gap: 0.75rem;
+    padding: 0.95rem 2.25rem;
+    font-size: 13px;
+    letter-spacing: 0.22em;
+  }
+
+  .eyebrow {
+    font-size: 13px;
+    letter-spacing: 0.24em;
+  }
+
+  .script-eyebrow {
+    font-size: 1.75rem;
+  }
+}
+
+/* Georgian Mkhedruli has no uppercase and wide glyphs; tighten tracking for legibility */
+html[lang="ka"] .eyebrow,
+html[lang="ka"] .btn-lux,
+html[lang="ka"] .btn-lux-solid {
+  letter-spacing: 0.08em;
+}
+
+@media (min-width: 640px) {
+  html[lang="ka"] .eyebrow,
+  html[lang="ka"] .btn-lux,
+  html[lang="ka"] .btn-lux-solid {
+    letter-spacing: 0.12em;
+  }
 }
 
 /* Tactile editorial grain overlay */

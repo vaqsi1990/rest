@@ -99,7 +99,7 @@ export default async function MenuPage({
 
       <main>
         {/* 1. Hero banner */}
-        <section className="relative flex h-[48vh] max-h-[500px] min-h-[360px] items-center justify-center overflow-hidden bg-noir pt-20">
+        <section className="relative flex h-[40vh] max-h-[500px] min-h-[280px] items-center justify-center overflow-hidden bg-noir pt-16 sm:h-[48vh] sm:min-h-[360px] sm:pt-20">
           <Image
             src="/images/chef-fire.webp"
             alt=""
@@ -123,15 +123,15 @@ export default async function MenuPage({
           />
           <GridLines />
 
-          <div className="relative z-10 px-6 text-center">
+          <div className="relative z-10 px-4 text-center sm:px-6">
             <FlankedTitle
               as="h1"
-              className="text-3xl tracking-[0.2em] sm:text-5xl sm:tracking-[0.28em] lg:text-6xl"
+              className="text-[clamp(1.6rem,6.8vw,2.25rem)] tracking-[0.08em] sm:text-5xl sm:tracking-[0.28em] lg:text-6xl"
             >
               {tMenu("pageTitle")}
             </FlankedTitle>
             {settings.takeawayEnabled && (
-              <div className="mt-8">
+              <div className="mt-6 sm:mt-8">
                 <TakeawayButtonAndModal />
               </div>
             )}
@@ -142,14 +142,14 @@ export default async function MenuPage({
         {groups.length > 1 && (
           <nav
             aria-label="Menu categories"
-            className="sticky top-20 z-30 border-y border-champagne/15 bg-noir/95 backdrop-blur-md"
+            className="sticky top-16 z-30 border-y border-champagne/15 bg-noir/95 backdrop-blur-md sm:top-20"
           >
-            <div className="mx-auto flex max-w-6xl items-center gap-2 overflow-x-auto px-4 py-3 sm:justify-center sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-6xl items-center gap-2 overflow-x-auto px-4 py-2.5 sm:justify-center sm:px-6 sm:py-3 lg:px-8">
               {groups.map((group) => (
                 <a
                   key={group.key}
                   href={`#cat-${group.key}`}
-                  className="inline-flex shrink-0 items-center gap-2 rounded-[6px] border border-champagne/25 bg-noir-2/80 px-4 py-2 text-xs uppercase tracking-[0.16em] text-ivory/85 transition-colors hover:border-champagne hover:bg-champagne/15 hover:text-champagne-light"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-[6px] border border-champagne/25 bg-noir-2/80 px-3 py-1.5 text-[11px] uppercase tracking-[0.08em] text-ivory/85 transition-colors hover:border-champagne hover:bg-champagne/15 hover:text-champagne-light sm:px-4 sm:py-2 sm:text-xs sm:tracking-[0.16em]"
                 >
                   <span>{tCat(group.key)}</span>
                   <span className="text-[11px] text-champagne/80">
@@ -168,20 +168,20 @@ export default async function MenuPage({
             <Fragment key={group.key}>
               <section
                 id={`cat-${group.key}`}
-                className="relative scroll-mt-36 bg-noir py-24 sm:py-32"
+                className="relative scroll-mt-32 bg-noir py-14 sm:scroll-mt-36 sm:py-24 lg:py-32"
               >
                 <GridLines />
 
                 <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
                   <Reveal>
                     <div className="text-center">
-                      <p className="script-eyebrow text-2xl sm:text-3xl">
+                      <p className="script-eyebrow text-xl sm:text-3xl">
                         {tMenu(`groupScripts.${group.key}`)}
                       </p>
                       <div className="mt-2">
                         <FlankedTitle
                           as="h2"
-                          className="text-2xl tracking-[0.2em] sm:text-4xl sm:tracking-[0.28em]"
+                          className="text-[clamp(1.375rem,5.8vw,1.9rem)] tracking-[0.06em] sm:text-4xl sm:tracking-[0.24em]"
                         >
                           {tCat(group.key)}
                         </FlankedTitle>
@@ -190,7 +190,7 @@ export default async function MenuPage({
                   </Reveal>
 
                   <Reveal delay={80}>
-                    <div className="mt-16 grid gap-x-16 gap-y-10 md:grid-cols-2 xl:gap-x-20">
+                    <div className="mt-10 grid gap-x-12 gap-y-8 md:grid-cols-2 sm:mt-16 sm:gap-x-16 sm:gap-y-10 xl:gap-x-20">
                       {group.items.map((item) => {
                         const name = pickLocalizedText(
                           appLocale,
@@ -211,14 +211,14 @@ export default async function MenuPage({
                         );
 
                         return (
-                          <article key={item.slug} className="flex gap-4">
+                          <article key={item.slug} className="flex gap-3 sm:gap-4">
                             {item.imageUrl && (
-                              <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-[6px] border border-champagne/20 sm:h-28 sm:w-28">
+                              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-[6px] border border-champagne/20 sm:h-28 sm:w-28">
                                 <Image
                                   src={item.imageUrl}
                                   alt={name}
                                   fill
-                                  sizes="(max-width: 640px) 96px, 112px"
+                                  sizes="(max-width: 640px) 64px, 112px"
                                   quality={85}
                                   unoptimized={!isNextImageOptimizable(item.imageUrl)}
                                   className="object-cover"
@@ -226,20 +226,20 @@ export default async function MenuPage({
                               </div>
                             )}
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-3">
-                                <h3 className="min-w-0 font-sans text-[15px] font-normal uppercase tracking-[0.18em] text-champagne-light sm:text-base">
+                              <div className="flex items-baseline justify-between gap-2 sm:items-center sm:gap-3">
+                                <h3 className="min-w-0 break-words font-sans text-[14px] font-normal uppercase tracking-[0.06em] text-champagne-light sm:text-base sm:tracking-[0.16em]">
                                   {name}
                                 </h3>
                                 <span
-                                  className="double-rule min-w-6 flex-1"
+                                  className="double-rule hidden min-w-6 flex-1 sm:block"
                                   aria-hidden="true"
                                 />
-                                <span className="shrink-0 font-sans text-base font-normal tracking-[0.08em] text-champagne-light sm:text-[17px]">
+                                <span className="shrink-0 font-sans text-sm font-normal tracking-[0.04em] text-champagne-light sm:text-[17px] sm:tracking-[0.08em]">
                                   {priceDisplay}
                                 </span>
                               </div>
 
-                              <p className="mt-2 text-[15px] font-light leading-relaxed text-ivory/90">
+                              <p className="mt-1.5 text-[14px] font-light leading-relaxed text-ivory/90 sm:mt-2 sm:text-[15px]">
                                 {description}
                               </p>
 
@@ -302,7 +302,7 @@ export default async function MenuPage({
 
               {!isLast && (
                 <div
-                  className="relative h-64 overflow-hidden sm:h-80 lg:h-[26rem]"
+                  className="relative h-44 overflow-hidden sm:h-72 lg:h-[26rem]"
                   aria-hidden="true"
                 >
                   <Image

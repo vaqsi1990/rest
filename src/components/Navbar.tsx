@@ -93,14 +93,14 @@ export function Navbar({ hasReviews = false }: { hasReviews?: boolean }) {
         </div>
 
         {/* Mobile / tablet bar */}
-        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:hidden">
-          <Link href="/" className="flex flex-col items-start gap-1.5 text-ivory">
-            <span className="font-serif text-[15px] font-light uppercase tracking-[0.18em] sm:text-xl sm:tracking-[0.26em]">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:h-20 sm:gap-4 sm:px-6 lg:hidden">
+          <Link href="/" className="min-w-0 flex-1 text-ivory">
+            <span className="block truncate font-serif text-sm font-light uppercase tracking-[0.14em] sm:text-xl sm:tracking-[0.26em]">
               {brandName}
             </span>
           </Link>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <LanguageSwitcher />
             <button
               type="button"
@@ -134,13 +134,13 @@ export function Navbar({ hasReviews = false }: { hasReviews?: boolean }) {
 
       {/* Fullscreen mobile menu panel (sibling of header to avoid backdrop-filter containing block) */}
       {mobileOpen && (
-        <div className="fixed inset-x-0 top-20 bottom-0 z-40 flex flex-col items-center justify-center gap-8 bg-noir lg:hidden">
+        <div className="fixed inset-x-0 top-16 bottom-0 z-40 flex flex-col items-center justify-center gap-6 overflow-y-auto bg-noir px-6 py-8 sm:top-20 sm:gap-8 lg:hidden">
           {navLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
               onClick={() => setMobileOpen(false)}
-              className={`font-serif text-3xl font-light transition-colors duration-500 hover:text-champagne-light ${
+              className={`text-center font-serif text-2xl font-light transition-colors duration-500 hover:text-champagne-light sm:text-3xl ${
                 link.active ? "text-champagne-light" : "text-ivory"
               }`}
             >

@@ -76,22 +76,22 @@ export function HeroSpotlight() {
       {/* Centered slide content — remounted via key to replay entrance animation */}
       <div
         key={active}
-        className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 pt-32 pb-32 text-center sm:px-10"
+        className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pt-24 pb-24 text-center sm:px-10 sm:pt-32 sm:pb-32"
       >
-        <p className="script-eyebrow animate-hero-text text-2xl sm:text-4xl">
+        <p className="script-eyebrow animate-hero-text text-xl sm:text-4xl">
           {slide.eyebrow}
         </p>
 
         <div
-          className="animate-hero-text mt-5 max-w-full"
+          className="animate-hero-text mt-4 max-w-full sm:mt-5"
           style={{ animationDelay: "150ms" }}
         >
           <FlankedTitle
             as="h1"
             className={
               isGeorgian
-                ? "break-words text-3xl leading-[1.25] tracking-[0.06em] sm:text-5xl sm:tracking-[0.12em] xl:text-6xl"
-                : "break-words text-4xl leading-[1.15] tracking-[0.14em] sm:text-6xl sm:tracking-[0.22em] lg:text-7xl xl:text-[5.5rem]"
+                ? "break-words text-[clamp(1.65rem,6.8vw,2.25rem)] leading-[1.25] tracking-[0.04em] sm:text-5xl sm:tracking-[0.12em] xl:text-6xl"
+                : "break-words text-[clamp(1.85rem,7.5vw,2.5rem)] leading-[1.15] tracking-[0.08em] sm:text-6xl sm:tracking-[0.22em] lg:text-7xl xl:text-[5.5rem]"
             }
           >
             {slide.title}
@@ -99,14 +99,14 @@ export function HeroSpotlight() {
         </div>
 
         <p
-          className="animate-hero-text mt-8 max-w-2xl text-base font-light leading-[1.8] text-ivory/90 sm:text-xl"
+          className="animate-hero-text mt-5 max-w-2xl text-[15px] font-light leading-[1.7] text-ivory/90 sm:mt-8 sm:text-xl sm:leading-[1.8]"
           style={{ animationDelay: "300ms" }}
         >
           {slide.subtitle}
         </p>
 
         <div
-          className="animate-hero-text mt-12 flex flex-wrap justify-center gap-4"
+          className="animate-hero-text mt-8 flex w-full max-w-xs flex-col gap-3 sm:mt-12 sm:w-auto sm:max-w-none sm:flex-row sm:flex-wrap sm:justify-center sm:gap-4"
           style={{ animationDelay: "450ms" }}
         >
           <button
@@ -160,7 +160,7 @@ export function HeroSpotlight() {
       </button>
 
       {/* Numbered slide indicators with double gold underline */}
-      <div className="absolute inset-x-0 bottom-10 z-20 flex justify-center gap-8">
+      <div className="absolute inset-x-0 bottom-6 z-20 flex justify-center gap-6 sm:bottom-10 sm:gap-8">
         {slides.map((_, i) => (
           <button
             key={i}

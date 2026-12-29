@@ -58,8 +58,8 @@ export default async function HomePage({
         <HeroSpotlight />
 
         {/* 2. Static feature strip */}
-        <div className="border-y border-champagne/15 bg-noir py-8">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-3 px-4">
+        <div className="border-y border-champagne/15 bg-noir py-5 sm:py-8">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-4 gap-y-2 px-4 sm:gap-x-8 sm:gap-y-3">
             {marqueeItems.map((item, idx) => (
               <Fragment key={item}>
                 {idx > 0 && (
@@ -68,7 +68,7 @@ export default async function HomePage({
                     aria-hidden="true"
                   />
                 )}
-                <span className="font-serif text-lg italic text-ivory/80 sm:text-xl">
+                <span className="font-serif text-[15px] italic text-ivory/80 sm:text-xl">
                   {item}
                 </span>
               </Fragment>
@@ -77,9 +77,9 @@ export default async function HomePage({
         </div>
 
         {/* 3. About */}
-        <section id="story" className="bg-noir py-28 sm:py-36">
+        <section id="story" className="bg-noir py-16 sm:py-28 lg:py-36">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="grid items-center gap-16 lg:grid-cols-12">
+            <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-16">
               <Reveal className="lg:col-span-5">
                 <div className="relative">
                   <div
@@ -96,18 +96,18 @@ export default async function HomePage({
                     />
                   </div>
                 </div>
-                <p className="mt-7 text-center text-xs uppercase tracking-[0.2em] text-ivory-dim sm:text-[13px]">
+                <p className="mt-5 text-center text-[11px] uppercase tracking-[0.12em] text-ivory-dim sm:mt-7 sm:text-[13px] sm:tracking-[0.2em]">
                   {tStory("imageCaption")}
                 </p>
               </Reveal>
 
-              <Reveal delay={120} className="lg:col-span-6 lg:col-start-7">
+              <Reveal delay={120} className="min-w-0 lg:col-span-6 lg:col-start-7">
                 <p className="eyebrow">{tStory("eyebrow")}</p>
-                <h2 className="mt-5 font-serif text-4xl font-light leading-[1.18] text-ivory sm:text-5xl lg:text-[3.5rem]">
+                <h2 className="mt-4 break-words font-serif text-[clamp(1.6rem,6.4vw,2.25rem)] font-light leading-[1.24] text-ivory sm:mt-5 sm:text-5xl sm:leading-[1.18] lg:text-[3.5rem]">
                   {tStory("title")}
                 </h2>
                 <div
-                  className="mt-8 h-px w-16 bg-champagne/50"
+                  className="mt-6 h-px w-16 bg-champagne/50 sm:mt-8"
                   aria-hidden="true"
                 />
               </Reveal>
@@ -118,28 +118,28 @@ export default async function HomePage({
         {/* 4. Spaces */}
         <section
           id="experiences"
-          className="border-t border-champagne/10 bg-noir-2 py-28 sm:py-36"
+          className="border-t border-champagne/10 bg-noir-2 py-16 sm:py-28 lg:py-36"
         >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <Reveal>
               <div className="mx-auto max-w-2xl text-center">
                 <p className="eyebrow">{tExp("eyebrow")}</p>
-                <h2 className="mt-5 font-serif text-4xl font-light leading-[1.1] text-ivory sm:text-6xl">
+                <h2 className="mt-4 break-words font-serif text-[clamp(1.6rem,6.4vw,2.25rem)] font-light leading-[1.2] text-ivory sm:mt-5 sm:text-5xl sm:leading-[1.1] lg:text-6xl">
                   {tExp("title")}
                 </h2>
-                <Ornament className="mt-8" />
-                <p className="mt-6 text-base font-light leading-[1.85] text-ivory/80 sm:text-[17px]">
+                <Ornament className="mt-6 sm:mt-8" />
+                <p className="mt-5 text-[15px] font-light leading-[1.75] text-ivory/80 sm:mt-6 sm:text-[17px] sm:leading-[1.85]">
                   {tExp("subtitle")}
                 </p>
               </div>
             </Reveal>
 
-            <div className="mt-24 space-y-28 sm:space-y-36">
+            <div className="mt-14 space-y-16 sm:mt-24 sm:space-y-28 lg:space-y-36">
               {experienceCards.map((card, index) => {
                 const isOdd = index % 2 === 1;
                 return (
                   <Reveal key={card.title} delay={80}>
-                    <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-16">
+                    <div className="grid items-center gap-7 lg:grid-cols-12 lg:gap-16">
                       <div
                         className={`lg:col-span-7 ${isOdd ? "lg:order-2" : ""}`}
                       >
@@ -154,7 +154,7 @@ export default async function HomePage({
                         </div>
                       </div>
 
-                      <div className="lg:col-span-5">
+                      <div className="min-w-0 lg:col-span-5">
                         <p className="flex items-center gap-3">
                           <span className="font-serif text-base tracking-[0.25em] text-champagne/80">
                             0{index + 1}
@@ -164,13 +164,13 @@ export default async function HomePage({
                           </span>
                           <span className="eyebrow">{card.tag}</span>
                         </p>
-                        <h3 className="mt-4 font-serif text-3xl font-light text-ivory sm:text-4xl">
+                        <h3 className="mt-3 break-words font-serif text-2xl font-light leading-[1.22] text-ivory sm:mt-4 sm:text-3xl lg:text-4xl">
                           {card.title}
                         </h3>
-                        <p className="mt-6 text-base font-light leading-[1.85] text-ivory/85 sm:text-[17px]">
+                        <p className="mt-4 text-[15px] font-light leading-[1.75] text-ivory/85 sm:mt-6 sm:text-[17px] sm:leading-[1.85]">
                           {card.description}
                         </p>
-                        <p className="mt-8 border-l border-champagne/40 pl-4 font-serif text-lg italic text-ivory/85 sm:text-xl">
+                        <p className="mt-6 border-l border-champagne/40 pl-4 font-serif text-base italic text-ivory/85 sm:mt-8 sm:text-xl">
                           {card.detail}
                         </p>
                       </div>
@@ -189,37 +189,37 @@ export default async function HomePage({
         {publishedReviews.length > 0 && (
           <section
             id="reviews"
-            className="border-t border-champagne/10 bg-noir-2 py-28 sm:py-36"
+            className="border-t border-champagne/10 bg-noir-2 py-16 sm:py-28 lg:py-36"
           >
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <Reveal>
                 <div className="mx-auto max-w-2xl text-center">
                   <p className="eyebrow">{tTestimonials("eyebrow")}</p>
-                  <h2 className="mt-5 font-serif text-4xl font-light leading-[1.1] text-ivory sm:text-6xl">
+                  <h2 className="mt-4 break-words font-serif text-[clamp(1.6rem,6.4vw,2.25rem)] font-light leading-[1.2] text-ivory sm:mt-5 sm:text-5xl sm:leading-[1.1] lg:text-6xl">
                     {tTestimonials("title")}
                   </h2>
-                  <Ornament className="mt-8" />
+                  <Ornament className="mt-6 sm:mt-8" />
                 </div>
               </Reveal>
 
-              <div className="mt-20 grid gap-12 md:grid-cols-2 lg:grid-cols-3">
+              <div className="mt-12 grid gap-6 sm:mt-20 sm:gap-10 md:grid-cols-2 lg:grid-cols-3">
                 {publishedReviews.map((review, idx) => (
                   <Reveal key={review.id} delay={idx * 70}>
-                    <div className="rounded-[6px] border border-champagne/20 bg-noir p-8 text-center">
+                    <div className="rounded-[6px] border border-champagne/20 bg-noir p-6 text-center sm:p-8">
                       <p className="text-lg tracking-[0.2em] text-champagne">
                         {"★".repeat(review.rating)}
                         {"☆".repeat(Math.max(0, 5 - review.rating))}
                       </p>
                       {review.comment && (
-                        <p className="mt-5 font-serif text-xl font-light italic leading-relaxed text-ivory/95">
+                        <p className="mt-4 font-serif text-lg font-light italic leading-relaxed text-ivory/95 sm:mt-5 sm:text-xl">
                           “{review.comment}”
                         </p>
                       )}
                       <div
-                        className="mx-auto mt-6 h-px w-8 bg-champagne/50"
+                        className="mx-auto mt-5 h-px w-8 bg-champagne/50 sm:mt-6"
                         aria-hidden="true"
                       />
-                      <p className="mt-4 text-xs uppercase tracking-[0.22em] text-champagne-light">
+                      <p className="mt-4 text-xs uppercase tracking-[0.18em] text-champagne-light sm:tracking-[0.22em]">
                         {review.guestName || `Table ${review.tableCode}`}
                       </p>
                     </div>

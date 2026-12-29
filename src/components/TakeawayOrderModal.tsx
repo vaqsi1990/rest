@@ -275,7 +275,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
       <div
         role="dialog"
         aria-modal="true"
-        className="animate-modal-in relative max-h-[90svh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-7 shadow-2xl sm:p-9"
+        className="animate-modal-in relative max-h-[90svh] w-full max-w-2xl overflow-y-auto rounded-[6px] border border-champagne/30 bg-noir-2 p-5 shadow-2xl sm:p-9"
       >
         <button
           type="button"
@@ -306,7 +306,7 @@ function TakeawayModal({ onClose }: { onClose: () => void }) {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="pr-10">
-              <h2 className="font-serif text-3xl font-light text-ivory">
+              <h2 className="break-words font-serif text-2xl font-light text-ivory sm:text-3xl">
                 {t("title")}
               </h2>
               <p className="mt-1 text-sm text-ivory/75">{t("subtitle")}</p>
